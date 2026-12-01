@@ -58,6 +58,37 @@ interface DistinctOperation {
   sourceId?: string;
 }
 
+function formatDetailsText(details: any): string {
+  if (details === null || details === undefined) return "";
+  if (Array.isArray(details)) {
+    const items = details
+      .map((item) => {
+        if (item === null || item === undefined) return "";
+        return typeof item === "string" ? item : JSON.stringify(item);
+      })
+      .filter((s) => s.trim().length > 0);
+    return items.join("\n");
+  }
+  if (typeof details === "string") {
+    const trimmed = details.trim();
+    if (!trimmed || trimmed === "[]" || trimmed === "{}" || trimmed === "null") return "";
+    if ((trimmed.startsWith("[") && trimmed.endsWith("]")) || (trimmed.startsWith("{") && trimmed.endsWith("}"))) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return formatDetailsText(parsed);
+      } catch {
+        return trimmed;
+      }
+    }
+    return trimmed;
+  }
+  if (typeof details === "object") {
+    if (Object.keys(details).length === 0) return "";
+    return JSON.stringify(details, null, 2);
+  }
+  return String(details);
+}
+
 export const TabLogs: React.FC<TabLogsProps> = ({
   initialOperationId,
   onNavigateToOutputQueue,
@@ -124,6 +155,7 @@ export const TabLogs: React.FC<TabLogsProps> = ({
     data: null,
   });
   const [copiedNotification, setCopiedNotification] = useState(false);
+  const [copiedDetailsNotification, setCopiedDetailsNotification] = useState(false);
 
   // Dropdown options & lookups
   const [dataAgents, setDataAgents] = useState<any[]>([]);
@@ -363,6 +395,7 @@ export const TabLogs: React.FC<TabLogsProps> = ({
       result = result.filter(
         (ev) =>
           ev.message?.toLowerCase().includes(q) ||
+          formatDetailsText(ev.details).toLowerCase().includes(q) ||
           ev.activityType?.toLowerCase().includes(q) ||
           ev.operationType?.toLowerCase().includes(q) ||
           ev.source?.toLowerCase().includes(q) ||
@@ -763,14 +796,15 @@ export const TabLogs: React.FC<TabLogsProps> = ({
           </div>
 
           <div className="overflow-x-auto overflow-y-auto max-h-[500px]">
-            <table className="w-full text-left text-xs border-collapse min-w-[1750px]">
+            <table className="w-full text-left text-xs border-collapse min-w-[2150px]">
               <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 shadow-sm z-10 border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold">
                 <tr>
                   <th className="py-2.5 px-3 w-24">Závažnost</th>
                   <th className="py-2.5 px-3 min-w-[140px]">Čas (createdOn)</th>
                   <th className="py-2.5 px-3 min-w-[120px]">Fáze (operationType)</th>
                   <th className="py-2.5 px-3 min-w-[140px]">Aktivita (activityType)</th>
-                  <th className="py-2.5 px-3 min-w-[420px] max-w-2xl">Zpráva (message)</th>
+                  <th className="py-2.5 px-3 min-w-[400px] max-w-2xl">Zpráva (message)</th>
+                  <th className="py-2.5 px-3 min-w-[400px] max-w-2xl">Detaily (details)</th>
                   <th className="py-2.5 px-3 min-w-[90px]">Zdroj</th>
                   <th className="py-2.5 px-3 min-w-[170px]">Source ID</th>
                   <th className="py-2.5 px-3 min-w-[160px]">Název zdroje (sourceName)</th>
@@ -783,7 +817,7 @@ export const TabLogs: React.FC<TabLogsProps> = ({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {operationEvents.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="py-8 text-center text-slate-400">
+                    <td colSpan={13} className="py-8 text-center text-slate-400">
                       Žádné události neodpovídají lokálnímu filtru.
                     </td>
                   </tr>
@@ -799,8 +833,11 @@ export const TabLogs: React.FC<TabLogsProps> = ({
 
                     const sourceLookupName = ev.sourceName || (ev.sourceId && sourcesMap[String(ev.sourceId).trim()]?.name) || "-";
                     const agentLookupCode = ev.agentCode || (ev.agentId && (agentsMap[String(ev.agentId).trim()]?.code || agentsMap[String(ev.agentId).trim()]?.customCode)) || "-";
-                    const hasCustom = Boolean(ev.customFields && ev.customFields !== "{}" && ev.customFields !== "null");
-                    const hasDetails = Boolean(ev.details && ev.details !== "{}" && ev.details !== "null");
+                    const detailsText = formatDetailsText(ev.details);
+                    const hasCustom = Array.isArray(ev.customFields)
+                      ? ev.customFields.length > 0
+                      : Boolean(ev.customFields && ev.customFields !== "{}" && ev.customFields !== "[]" && ev.customFields !== "null");
+                    const hasDetails = detailsText.length > 0;
 
                     return (
                       <tr
@@ -821,7 +858,7 @@ export const TabLogs: React.FC<TabLogsProps> = ({
                         <td className="py-2 px-3 font-mono text-[11px] text-teal-700 dark:text-teal-400 whitespace-nowrap">
                           {ev.activityType || "-"}
                         </td>
-                        <td className="py-2 px-3 text-slate-800 dark:text-slate-200 min-w-[420px] max-w-2xl">
+                        <td className="py-2 px-3 text-slate-800 dark:text-slate-200 min-w-[400px] max-w-2xl">
                           <div className="flex flex-col gap-1">
                             <div
                               className={`font-mono text-xs leading-relaxed select-text ${
@@ -831,7 +868,7 @@ export const TabLogs: React.FC<TabLogsProps> = ({
                             >
                               {ev.message || "-"}
                             </div>
-                            {ev.message && ev.message.length > 60 && (
+                            {ev.message && (ev.message.length > 60 || ev.message.includes("\n")) && (
                               <button
                                 type="button"
                                 onClick={(e) => toggleExpandMessage(evId, e)}
@@ -849,6 +886,39 @@ export const TabLogs: React.FC<TabLogsProps> = ({
                               </button>
                             )}
                           </div>
+                        </td>
+                        <td className="py-2 px-3 text-slate-700 dark:text-slate-300 min-w-[400px] max-w-2xl">
+                          {detailsText ? (
+                            <div className="flex flex-col gap-1">
+                              <div
+                                className={`font-mono text-xs leading-relaxed select-text ${
+                                  expandedMsgIds[`details:${evId}`] ? "whitespace-pre-wrap break-all" : "line-clamp-2 break-words"
+                                } ${sev === "Error" ? "text-red-700 dark:text-red-300" : ""}`}
+                                title={detailsText}
+                              >
+                                {detailsText}
+                              </div>
+                              {(detailsText.length > 60 || detailsText.includes("\n")) && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => toggleExpandMessage(`details:${evId}`, e)}
+                                  className="self-start text-[10px] text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-0.5"
+                                >
+                                  {expandedMsgIds[`details:${evId}`] ? (
+                                    <>
+                                      <ChevronUp className="w-3 h-3" /> Zkrátit detaily
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ChevronDown className="w-3 h-3" /> Zobrazit celé detaily
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
                         </td>
                         <td className="py-2 px-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">
                           {ev.source || "-"}
@@ -1066,33 +1136,67 @@ export const TabLogs: React.FC<TabLogsProps> = ({
               </div>
             </div>
 
-            {/* Kompletní znění zprávy (full message viewer bez ořezání) */}
-            <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                  <Activity className="w-3.5 h-3.5 text-teal-600" />
-                  <span>Kompletní znění zprávy (Message):</span>
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 text-[11px] gap-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                  onClick={() => {
-                    if (selectedEvent.message) {
-                      navigator.clipboard.writeText(selectedEvent.message);
-                      setCopiedNotification(true);
-                      setTimeout(() => setCopiedNotification(false), 2000);
-                    }
-                  }}
-                >
-                  <Copy className="w-3 h-3" />
-                  <span>{copiedNotification ? "Zkopírováno!" : "Kopírovat zprávu"}</span>
-                </Button>
-              </div>
-              <div className="p-3 bg-white dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-mono whitespace-pre-wrap break-all leading-relaxed select-text text-slate-900 dark:text-slate-100 max-h-64 overflow-y-auto shadow-inner">
-                {selectedEvent.message || "(Prázdná zpráva)"}
-              </div>
-            </div>
+            {/* Kompletní znění zprávy (message) a detailů (details) bez ořezání */}
+            {(() => {
+              const selectedDetailsText = formatDetailsText(selectedEvent.details);
+              return (
+                <div className={`grid grid-cols-1 ${selectedDetailsText ? "lg:grid-cols-2" : ""} gap-3`}>
+                  <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                        <Activity className="w-3.5 h-3.5 text-teal-600" />
+                        <span>Kompletní znění zprávy (Message):</span>
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 text-[11px] gap-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                        onClick={() => {
+                          if (selectedEvent.message) {
+                            navigator.clipboard.writeText(selectedEvent.message);
+                            setCopiedNotification(true);
+                            setTimeout(() => setCopiedNotification(false), 2000);
+                          }
+                        }}
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>{copiedNotification ? "Zkopírováno!" : "Kopírovat zprávu"}</span>
+                      </Button>
+                    </div>
+                    <div className="p-3 bg-white dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-mono whitespace-pre-wrap break-all leading-relaxed select-text text-slate-900 dark:text-slate-100 max-h-64 overflow-y-auto shadow-inner">
+                      {selectedEvent.message || "(Prázdná zpráva)"}
+                    </div>
+                  </div>
+
+                  {selectedDetailsText && (
+                    <div className="p-3 bg-red-50/40 dark:bg-red-950/20 rounded-xl border border-red-200/70 dark:border-red-900/50 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
+                          <span>Detaily události (Details):</span>
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 text-[11px] gap-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                          onClick={() => {
+                            navigator.clipboard.writeText(selectedDetailsText);
+                            setCopiedDetailsNotification(true);
+                            setTimeout(() => setCopiedDetailsNotification(false), 2000);
+                          }}
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>{copiedDetailsNotification ? "Zkopírováno!" : "Kopírovat detaily"}</span>
+                        </Button>
+                      </div>
+                      <div className="p-3 bg-white dark:bg-slate-950 rounded-lg border border-red-200/70 dark:border-red-900/50 text-xs font-mono whitespace-pre-wrap break-all leading-relaxed select-text text-red-800 dark:text-red-200 max-h-64 overflow-y-auto shadow-inner">
+                        {selectedDetailsText}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* JSON Fields Inspectors Buttons & Previews */}
             {Object.keys(eventJsonFields).length > 0 && (
