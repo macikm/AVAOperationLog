@@ -1011,7 +1011,7 @@ export const TabDataSources: React.FC<TabDataSourcesProps> = ({ initialSourceId 
                         const standardKeys = [
                           "id", "name", "agentId", "agentCode", "agent", "applicationCode",
                           "clientId", "enabled", "isRegistered", "consumerType", "accessLevel",
-                          "utcCreatedOn", "utcModifiedOn"
+                          "utcCreatedOn", "utcModifiedOn", "customProperties"
                         ];
                         if (standardKeys.includes(k) || typeof v === "object") return null;
 
@@ -1024,6 +1024,40 @@ export const TabDataSources: React.FC<TabDataSourcesProps> = ({ initialSourceId 
                       })}
                     </tbody>
                   </table>
+
+                  {/* Custom Properties section for Data Source */}
+                  {Array.isArray(selectedSource.customProperties) && selectedSource.customProperties.length > 0 && (
+                    <div className="mt-3 rounded-lg border border-teal-200/80 dark:border-teal-900/60 bg-teal-50/30 dark:bg-teal-950/20 overflow-hidden">
+                      <div className="px-3 py-2 bg-teal-50/80 dark:bg-teal-950/40 border-b border-teal-200/60 dark:border-teal-900/60 flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                          <SlidersHorizontal className="w-3.5 h-3.5 text-teal-600" />
+                          <span>Vlastní parametry (customProperties)</span>
+                        </span>
+                        <Badge variant="info">{selectedSource.customProperties.length}</Badge>
+                      </div>
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-teal-200/50 dark:border-teal-900/50 text-[11px] text-slate-500 bg-white/60 dark:bg-slate-900/40">
+                            <th className="py-1.5 px-3 font-semibold w-1/3">Klíč (Key)</th>
+                            <th className="py-1.5 px-3 font-semibold">Hodnota (Value)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-teal-100 dark:divide-teal-950/60 bg-white dark:bg-slate-950/40">
+                          {selectedSource.customProperties.map((cp: any, idx: number) => {
+                            const keyLabel = cp && typeof cp === "object" ? (cp.key ?? cp.Key ?? cp.name ?? `#${idx + 1}`) : `#${idx + 1}`;
+                            const valRaw = cp && typeof cp === "object" ? (cp.value ?? cp.Value ?? JSON.stringify(cp)) : cp;
+                            const valStr = typeof valRaw === "object" && valRaw !== null ? JSON.stringify(valRaw, null, 2) : String(valRaw ?? "");
+                            return (
+                              <tr key={`${keyLabel}-${idx}`}>
+                                <td className="py-2 px-3 font-mono font-semibold text-teal-800 dark:text-teal-300 align-top break-all">{String(keyLabel)}</td>
+                                <td className="py-2 px-3 font-mono text-slate-800 dark:text-slate-200 align-top whitespace-pre-wrap break-all select-text">{valStr || "-"}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-2">
