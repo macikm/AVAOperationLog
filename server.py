@@ -643,6 +643,8 @@ def get_grpc_consumer_status(
         )
         return {"status": res_json, "log": log_info}
     except Exception as e:
+        if is_unauthorized_error(e):
+            raise_api_error(e)
         logger.warning(f"Consumer status warning for {code or consumer_id}: {e}")
         return {
             "status": {"connected": False, "status": "Odpojen", "error": str(e)},

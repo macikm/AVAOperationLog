@@ -27,6 +27,38 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 
 type ConnectionStatus = "connected" | "disconnected" | "unverified";
 
+interface QueueMetrics {
+  ready: number | null;
+  total: number | null;
+  unacked: number | null;
+  unprocessable: number | null;
+  health: string | null;
+  hasMetrics: boolean;
+}
+
+function toNumberOrNull(val: any): number | null {
+  if (typeof val === "number" && !Number.isNaN(val)) return val;
+  if (typeof val === "string" && val.trim() !== "" && !Number.isNaN(Number(val))) {
+    return Number(val);
+  }
+  return null;
+}
+
+function extractQueueMetrics(stat: any): QueueMetrics {
+  if (!stat || typeof stat !== "object") {
+    return { ready: null, total: null, unacked: null, unprocessable: null, health: null, hasMetrics: false };
+  }
+  const ready = toNumberOrNull(
+    stat.readyMessages ?? stat.ReadyMessages ?? stat.messagesReady ?? stat.queueLength ?? stat.totalMessages ?? stat.TotalMessages
+  );
+  const total = toNumberOrNull(stat.totalMessages ?? stat.TotalMessages);
+  const unacked = toNumberOrNull(stat.unacknowledgedMessages ?? stat.UnacknowledgedMessages ?? stat.messagesUnacknowledged);
+  const unprocessable = toNumberOrNull(stat.unprocessableMessages ?? stat.UnprocessableMessages ?? stat.deadLetterMessages);
+  const health = stat.status || stat.health || stat.healthStatus || null;
+  const hasMetrics = ready !== null || total !== null || unacked !== null || unprocessable !== null;
+  return { ready, total, unacked, unprocessable, health: health ? String(health) : null, hasMetrics };
+}
+
 export const TabGrpcConsumers: React.FC = () => {
   const { activeEnv, activeToken, activeTenantId, isLoggedIn } = useAuth();
 
@@ -186,12 +218,25 @@ export const TabGrpcConsumers: React.FC = () => {
     let connected = 0;
     let disconnected = 0;
     let unverified = 0;
+    let totalReady = 0;
+    let totalUnacked = 0;
+    let totalUnprocessable = 0;
+    let withQueueMetrics = 0;
 
     for (const c of consumers) {
       const status = getConsumerStatus(c);
       if (status === "connected") connected++;
       else if (status === "disconnected") disconnected++;
       else unverified++;
+
+      const stat = allStatuses[c.code || ""] || allStatuses[c.id || ""] || c;
+      const qm = extractQueueMetrics(stat);
+      if (qm.hasMetrics) {
+        withQueueMetrics++;
+        if (qm.ready !== null) totalReady += qm.ready;
+        if (qm.unacked !== null) totalUnacked += qm.unacked;
+        if (qm.unprocessable !== null) totalUnprocessable += qm.unprocessable;
+      }
     }
 
     return {
@@ -199,8 +244,12 @@ export const TabGrpcConsumers: React.FC = () => {
       connected,
       disconnected,
       unverified,
+      totalReady,
+      totalUnacked,
+      totalUnprocessable,
+      withQueueMetrics,
     };
-  }, [consumers, getConsumerStatus]);
+  }, [consumers, getConsumerStatus, allStatuses]);
 
   // Is list currently filtered (by text search or status tab)?
   const isFiltered = filteredConsumers.length < consumers.length;
@@ -441,6 +490,27 @@ export const TabGrpcConsumers: React.FC = () => {
           <Badge variant="success">🟢 {stats.connected} připojeno (online)</Badge>
           <Badge variant="error">🔴 {stats.disconnected} odpojeno (offline)</Badge>
           <Badge variant="neutral">⚪ {stats.unverified} neověřeno</Badge>
+          {stats.withQueueMetrics > 0 && (
+            <>
+              <span className="text-slate-300 dark:text-slate-700">|</span>
+              <Badge
+                variant={stats.totalReady > 0 ? "warning" : "neutral"}
+                title="Součet zpráv čekajících ve frontách ověřených gRPC konzumentů (readyMessages)"
+              >
+                📬 {stats.totalReady} ve frontě
+              </Badge>
+              {stats.totalUnacked > 0 && (
+                <Badge variant="warning" title="Neakceptované zprávy (unacknowledgedMessages)">
+                  ⏳ {stats.totalUnacked} unacked
+                </Badge>
+              )}
+              {stats.totalUnprocessable > 0 && (
+                <Badge variant="error" title="Nezpracovatelné zprávy (unprocessableMessages)">
+                  ❌ {stats.totalUnprocessable} nezpracovatelných
+                </Badge>
+              )}
+            </>
+          )}
           <span className="text-slate-400 text-[11px] ml-auto">
             Data z Message Gateway: <code>/api/v1/Consumer/gRPC/code/&#123;code&#125;/status</code>
           </span>
@@ -452,6 +522,7 @@ export const TabGrpcConsumers: React.FC = () => {
             <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-800 shadow-sm border-b border-slate-200 dark:border-slate-700">
               <tr className="text-slate-600 dark:text-slate-300 font-semibold">
                 <th className="py-2.5 px-3 w-36">Stav konektivity</th>
+                <th className="py-2.5 px-3 min-w-[170px]">Fronta zpráv (MSGGW)</th>
                 <th className="py-2.5 px-3">Kód Consumera (code)</th>
                 <th className="py-2.5 px-3">Consumer ID</th>
                 <th className="py-2.5 px-3">Client ID</th>
@@ -461,7 +532,7 @@ export const TabGrpcConsumers: React.FC = () => {
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredConsumers.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-12 text-center text-slate-400">
+                  <td colSpan={6} className="py-12 text-center text-slate-400">
                     {loading ? "Načítám gRPC consumery..." : "Nebyly nalezeny žádné záznamy odpovídající zadaným filtrům."}
                   </td>
                 </tr>
@@ -469,6 +540,8 @@ export const TabGrpcConsumers: React.FC = () => {
                 filteredConsumers.map((c: any, idx: number) => {
                   const status = getConsumerStatus(c);
                   const code = c.code || c.id || `grpc-${idx}`;
+                  const liveStat = allStatuses[c.code || ""] || allStatuses[c.id || ""] || c;
+                  const qm = extractQueueMetrics(liveStat);
 
                   return (
                     <tr key={code} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
@@ -488,6 +561,30 @@ export const TabGrpcConsumers: React.FC = () => {
                             <span className="w-2 h-2 rounded-full bg-slate-400"></span>
                             <span>Neověřeno</span>
                           </Badge>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        {qm.hasMetrics ? (
+                          <div
+                            className="flex items-center gap-1.5 flex-wrap"
+                            title={`Ve frontě (readyMessages): ${qm.ready ?? "-"} | Neakceptované (unacknowledgedMessages): ${qm.unacked ?? 0} | Nezpracovatelné (unprocessableMessages): ${qm.unprocessable ?? 0}${qm.total !== null ? ` | Celkem (totalMessages): ${qm.total}` : ""}`}
+                          >
+                            <Badge variant={qm.ready && qm.ready > 0 ? "warning" : "neutral"} className="font-mono">
+                              📬 {qm.ready ?? 0}
+                            </Badge>
+                            {qm.unacked !== null && qm.unacked > 0 && (
+                              <Badge variant="warning" className="font-mono" title="Neakceptované zprávy (unacknowledgedMessages)">
+                                ⏳ {qm.unacked}
+                              </Badge>
+                            )}
+                            {qm.unprocessable !== null && qm.unprocessable > 0 && (
+                              <Badge variant="error" className="font-mono" title="Nezpracovatelné zprávy (unprocessableMessages)">
+                                ❌ {qm.unprocessable}
+                              </Badge>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400" title="Klikněte na 'Ověřit výběr' nebo 'Zobrazit stav & metriky' pro načtení fronty z Message Gateway">-</span>
                         )}
                       </td>
                       <td className="py-2.5 px-3 font-semibold font-mono text-slate-800 dark:text-slate-100">
@@ -637,70 +734,140 @@ export const TabGrpcConsumers: React.FC = () => {
                   <span>Dotazuji Message Gateway na stav consumera...</span>
                 </div>
               ) : modalTab === "metrics" ? (
-                <div className="space-y-4">
-                  {/* Grid attributes */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                      <div className="text-[10px] text-slate-500 uppercase font-semibold">Kód consumera</div>
-                      <div className="font-mono font-bold text-slate-800 dark:text-slate-200 break-all">
-                        {selectedConsumer.code || "-"}
-                      </div>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                      <div className="text-[10px] text-slate-500 uppercase font-semibold">Client ID</div>
-                      <div className="font-mono text-teal-600 dark:text-teal-400 break-all">
-                        {selectedConsumer.clientId || "-"}
-                      </div>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                      <div className="text-[10px] text-slate-500 uppercase font-semibold">Stav konektivity</div>
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">
-                        {consumerStatusData?.status?.status ||
-                          (consumerStatusData?.status?.connected ? "Healthy (Připojen)" : "Odpojen")}
-                      </div>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                      <div className="text-[10px] text-slate-500 uppercase font-semibold">Consumer ID</div>
-                      <div className="font-mono text-slate-600 dark:text-slate-400 break-all">
-                        {selectedConsumer.id || "-"}
-                      </div>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                      <div className="text-[10px] text-slate-500 uppercase font-semibold">Odeslané / Přijaté zprávy</div>
-                      <div className="font-mono text-slate-800 dark:text-slate-200">
-                        {consumerStatusData?.status?.messagesProcessed ?? consumerStatusData?.status?.messageCount ?? "-"}
-                      </div>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                      <div className="text-[10px] text-slate-500 uppercase font-semibold">Poslední aktivita</div>
-                      <div className="text-slate-800 dark:text-slate-200">
-                        {consumerStatusData?.status?.lastActivity || consumerStatusData?.status?.lastSeen || "-"}
-                      </div>
-                    </div>
-                  </div>
+                (() => {
+                  const st = consumerStatusData?.status;
+                  const qm = extractQueueMetrics(st);
+                  const isConnected = Boolean(
+                    st?.connected === true || st?.isConnected === true || st?.status === "Healthy" || st?.healthy === true
+                  );
+                  const healthVal = qm.health || (isConnected ? "Healthy" : "Odpojen");
+                  const statusEntries = st && typeof st === "object" && !Array.isArray(st) ? Object.entries(st) : [];
 
-                  {/* Additional info or errors */}
-                  {consumerStatusData?.status?.error && (
-                    <div className="p-3 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 rounded-lg text-rose-700 dark:text-rose-300">
-                      <div className="font-bold flex items-center gap-1.5">
-                        <XCircle className="w-4 h-4" />
-                        <span>Hlášení chyby ze serveru:</span>
-                      </div>
-                      <p className="mt-1 font-mono text-[11px]">{consumerStatusData.status.error}</p>
-                    </div>
-                  )}
+                  return (
+                    <div className="space-y-4">
+                      {/* 4 hlavní KPI karty fronty & konektivity (parita s původní Streamlit verzí) */}
+                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                          <div className="text-[10px] text-slate-500 uppercase font-semibold">Stav konektivity</div>
+                          <div className={`text-sm font-bold mt-1 ${isConnected ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+                            {isConnected ? "🟢 Připojen" : "🔴 Odpojen"}
+                          </div>
+                        </div>
 
-                  {/* Summary tip */}
-                  <div className="p-3 bg-teal-50 dark:bg-teal-950/20 border border-teal-200 dark:border-teal-900 rounded-lg text-teal-800 dark:text-teal-300 flex items-start gap-2">
-                    <HelpCircle className="w-4 h-4 text-teal-600 mt-0.5 flex-shrink-0" />
-                    <div>
-                      <p className="font-semibold">Informace o gRPC kanálu:</p>
-                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                        gRPC spojení je drženo oboustranným streamem mezi on-premise agentem a Message Gateway. V případě offline stavu ověřte, zda proces agenta na hostitelském serveru běží a má povolen odchozí port na Message Gateway.
-                      </p>
+                        <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                          <div className="text-[10px] text-slate-500 uppercase font-semibold">Health Status</div>
+                          <div className="text-sm font-bold text-slate-800 dark:text-slate-200 mt-1">
+                            {healthVal}
+                          </div>
+                        </div>
+
+                        <div className={`p-3 rounded-lg border ${qm.ready && qm.ready > 0 ? "bg-amber-50/70 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800" : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800"}`}>
+                          <div className="text-[10px] text-slate-500 uppercase font-semibold" title="readyMessages / totalMessages">
+                            Zprávy ve frontě (Ready)
+                          </div>
+                          <div className={`text-lg font-extrabold font-mono mt-0.5 ${qm.ready && qm.ready > 0 ? "text-amber-700 dark:text-amber-300" : "text-slate-800 dark:text-slate-100"}`}>
+                            {qm.ready !== null ? qm.ready : "-"}
+                          </div>
+                          {qm.total !== null && qm.total !== qm.ready && (
+                            <div className="text-[10px] text-slate-500 font-mono">Celkem (totalMessages): {qm.total}</div>
+                          )}
+                        </div>
+
+                        <div className={`p-3 rounded-lg border ${(qm.unprocessable && qm.unprocessable > 0) || (qm.unacked && qm.unacked > 0) ? "bg-rose-50/70 dark:bg-rose-950/30 border-rose-300 dark:border-rose-800" : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800"}`}>
+                          <div className="text-[10px] text-slate-500 uppercase font-semibold" title="unacknowledgedMessages / unprocessableMessages">
+                            Nedoručené / Nezpracovatelné
+                          </div>
+                          <div className={`text-lg font-extrabold font-mono mt-0.5 ${qm.unprocessable && qm.unprocessable > 0 ? "text-rose-700 dark:text-rose-300" : qm.unacked && qm.unacked > 0 ? "text-amber-700 dark:text-amber-300" : "text-slate-800 dark:text-slate-100"}`}>
+                            {qm.unacked ?? 0} / {qm.unprocessable ?? 0}
+                          </div>
+                          <div className="text-[10px] text-slate-500">unacked / unprocessable</div>
+                        </div>
+                      </div>
+
+                      {/* Identifikátory consumera */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                          <div className="text-[10px] text-slate-500 uppercase font-semibold">Kód consumera</div>
+                          <div className="font-mono font-bold text-slate-800 dark:text-slate-200 break-all mt-0.5">
+                            {selectedConsumer.code || "-"}
+                          </div>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                          <div className="text-[10px] text-slate-500 uppercase font-semibold">Consumer ID</div>
+                          <div className="font-mono text-slate-600 dark:text-slate-400 break-all mt-0.5">
+                            {selectedConsumer.id || "-"}
+                          </div>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                          <div className="text-[10px] text-slate-500 uppercase font-semibold">Client ID</div>
+                          <div className="font-mono text-teal-600 dark:text-teal-400 break-all mt-0.5">
+                            {selectedConsumer.clientId || "-"}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Kompletní přehledová tabulka všech vrácených metrik z Message Gateway */}
+                      {statusEntries.length > 0 && (
+                        <div className="rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
+                          <div className="px-3 py-2 bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 font-bold text-slate-700 dark:text-slate-200 flex items-center justify-between">
+                            <span>Přehled všech vlastností a metrik z Message Gateway</span>
+                            <Badge variant="neutral">{statusEntries.length} položek</Badge>
+                          </div>
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 text-[11px] text-slate-500">
+                                <th className="py-1.5 px-3 font-semibold w-2/5">Vlastnost / Metrika</th>
+                                <th className="py-1.5 px-3 font-semibold">Hodnota</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                              {statusEntries.map(([k, v]) => {
+                                const valStr =
+                                  v === null || v === undefined
+                                    ? "-"
+                                    : typeof v === "object"
+                                      ? JSON.stringify(v, null, 2)
+                                      : String(v);
+                                return (
+                                  <tr key={k} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
+                                    <td className="py-1.5 px-3 font-mono font-semibold text-slate-600 dark:text-slate-400 align-top">
+                                      {k}
+                                    </td>
+                                    <td className="py-1.5 px-3 font-mono text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-all select-text align-top">
+                                      {valStr}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      {/* Additional info or errors */}
+                      {st?.error && (
+                        <div className="p-3 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 rounded-lg text-rose-700 dark:text-rose-300">
+                          <div className="font-bold flex items-center gap-1.5">
+                            <XCircle className="w-4 h-4" />
+                            <span>Hlášení chyby ze serveru:</span>
+                          </div>
+                          <p className="mt-1 font-mono text-[11px]">{st.error}</p>
+                        </div>
+                      )}
+
+                      {/* Summary tip */}
+                      <div className="p-3 bg-teal-50 dark:bg-teal-950/20 border border-teal-200 dark:border-teal-900 rounded-lg text-teal-800 dark:text-teal-300 flex items-start gap-2">
+                        <HelpCircle className="w-4 h-4 text-teal-600 mt-0.5 flex-shrink-0" />
+                        <div>
+                          <p className="font-semibold">Informace o gRPC kanálu:</p>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                            gRPC spojení je drženo oboustranným streamem mezi on-premise agentem a Message Gateway. V případě offline stavu ověřte, zda proces agenta na hostitelském serveru běží a má povolen odchozí port na Message Gateway.
+                          </p>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
+                  );
+                })()
               ) : modalTab === "log" ? (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
