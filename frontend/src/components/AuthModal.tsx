@@ -19,10 +19,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
     login,
     logout,
     isLoggedIn,
+    isImpersonated,
     expiration,
+    masterExpiration,
+    impersonatedExpiration,
     canAutoRefresh,
+    authMode,
     isRefreshingToken,
     sessionExpired,
+    refreshError,
+    lastRefreshAt,
     refreshSession,
   } = useAuth();
 
@@ -60,13 +66,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
       if (saved) {
         try {
           const creds: AuthCredentials = JSON.parse(saved);
-          if (creds.username) setUsername(creds.username);
-          if (creds.password) setPassword(creds.password);
-          if (creds.tenant_id) setTenantId(creds.tenant_id);
-          if (creds.client_id) setClientId(creds.client_id);
-          if (creds.client_secret) setClientSecret(creds.client_secret);
-          if (creds.scope) setScope(creds.scope);
-          if (creds.sso_token) setSsoToken(creds.sso_token);
+          setUsername(creds.username || "");
+          setPassword(creds.password || "");
+          setTenantId(creds.tenant_id || "ASOLEU");
+          setClientId(creds.client_id || "");
+          setClientSecret(creds.client_secret || "");
+          setScope(creds.scope || "");
+          // Only prefill SSO token if the saved auth_mode is actually "sso"
+          setSsoToken(creds.auth_mode === "sso" ? creds.sso_token || "" : "");
         } catch {}
       }
       setSelectedEnv(activeEnv);
@@ -128,49 +135,63 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
 
         {isLoggedIn && (
           <div
-            className={`p-2.5 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+            className={`p-2.5 rounded-lg border text-xs space-y-1.5 ${
               sessionExpired || expiration?.is_expired
                 ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200"
                 : "bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800 text-teal-900 dark:text-teal-200"
             }`}
           >
-            <div className="flex items-center gap-1.5">
-              {sessionExpired || expiration?.is_expired ? (
-                <>
-                  <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
-                  <span>Relace vypršela: <b>Token již není platný</b></span>
-                </>
-              ) : (
-                <>
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>Aktivní relace: Token platný ještě <b>{expiration?.formatted || "Online"}</b></span>
-                </>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5">
-              {canAutoRefresh ? (
-                <>
-                  <Badge variant={sessionExpired || expiration?.is_expired ? "error" : "success"}>
-                    Auto-refresh aktivní
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                {sessionExpired || expiration?.is_expired ? (
+                  <>
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+                    <span>Relace vypršela: <b>Token již není platný</b></span>
+                  </>
+                ) : (
+                  <>
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                    <span>Aktivní relace: Token platný ještě <b>{expiration?.formatted || "Online"}</b></span>
+                  </>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {canAutoRefresh ? (
+                  <>
+                    <Badge variant={sessionExpired || expiration?.is_expired ? "error" : "success"}>
+                      Auto-refresh aktivní ({authMode})
+                    </Badge>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isRefreshingToken}
+                      onClick={() => refreshSession(true)}
+                      className="h-6 text-[11px] px-2 gap-1 bg-white dark:bg-slate-900"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isRefreshingToken ? "animate-spin" : ""}`} />
+                      <span>{isRefreshingToken ? "Obnovuji..." : "Obnovit"}</span>
+                    </Button>
+                  </>
+                ) : (
+                  <Badge variant={sessionExpired || expiration?.is_expired ? "error" : "warning"}>
+                    Bez auto-obnovy ({authMode})
                   </Badge>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={isRefreshingToken}
-                    onClick={() => refreshSession(true)}
-                    className="h-6 text-[11px] px-2 gap-1 bg-white dark:bg-slate-900"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${isRefreshingToken ? "animate-spin" : ""}`} />
-                    <span>Obnovit</span>
-                  </Button>
-                </>
-              ) : (
-                <Badge variant={sessionExpired || expiration?.is_expired ? "error" : "warning"}>
-                  Manuální token (bez auto-obnovy)
-                </Badge>
-              )}
+                )}
+              </div>
             </div>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] opacity-80 font-mono">
+              <span>Master: {masterExpiration?.formatted || "-"}</span>
+              {isImpersonated && <span>Impersonace: {impersonatedExpiration?.formatted || "-"}</span>}
+              {lastRefreshAt && <span>Poslední obnova: {lastRefreshAt}</span>}
+            </div>
+
+            {refreshError && (
+              <div className="text-[11px] text-rose-700 dark:text-rose-300 font-medium pt-1 border-t border-rose-200/60 dark:border-rose-800/60">
+                Chyba obnovy: {refreshError}
+              </div>
+            )}
           </div>
         )}
 

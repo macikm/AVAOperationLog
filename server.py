@@ -113,8 +113,8 @@ def login(req: LoginRequest):
     idp_url, api_url = get_environment_urls(req.environment)
     
     try:
-        if req.auth_mode == "sso" or (req.sso_token and req.sso_token.strip()):
-            token = req.sso_token.replace("Bearer ", "").strip()
+        if req.auth_mode == "sso":
+            token = (req.sso_token or "").replace("Bearer ", "").strip()
             if not token:
                 raise HTTPException(status_code=400, detail="Zadejte platný Bearer JWT token.")
         else:
@@ -129,6 +129,9 @@ def login(req: LoginRequest):
                 password=req.password,
             )
 
+        if not token:
+            raise HTTPException(status_code=400, detail="IDP nevrátil žádný access_token.")
+
         claims = api_client.parse_jwt_token(token)
         expiration = api_client.get_token_expiration_info(token)
 
@@ -139,6 +142,8 @@ def login(req: LoginRequest):
             "environment": req.environment,
             "tenant_id": req.tenant_id or "ASOLEU",
         }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Login failed: {e}")
         raise HTTPException(status_code=400, detail=str(e))
@@ -1136,13 +1141,20 @@ if os.path.exists(FRONTEND_DIST):
     if os.path.exists(assets_dir):
         app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
-    # Catch-all route to serve index.html for SPA client-side routing
+    # Catch-all route to serve index.html for SPA client-side routing (no-cache so deployments take effect immediately)
     @app.get("/{full_path:path}")
     def serve_spa(full_path: str):
         file_path = os.path.join(FRONTEND_DIST, full_path)
         if full_path and os.path.exists(file_path) and os.path.isfile(file_path):
             return FileResponse(file_path)
-        return FileResponse(os.path.join(FRONTEND_DIST, "index.html"))
+        return FileResponse(
+            os.path.join(FRONTEND_DIST, "index.html"),
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
 else:
     @app.get("/")
     def index_placeholder():

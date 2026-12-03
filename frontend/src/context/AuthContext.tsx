@@ -34,9 +34,13 @@ interface AuthContextType {
   isLoggedIn: boolean;
   isImpersonated: boolean;
   canAutoRefresh: boolean;
+  authMode: "password" | "client_credentials" | "sso" | "unknown";
   isRefreshingToken: boolean;
   sessionExpired: boolean;
   refreshError: string | null;
+  lastRefreshAt: string | null;
+  masterExpiration: ExpirationInfo | null;
+  impersonatedExpiration: ExpirationInfo | null;
   refreshSession: (force?: boolean) => Promise<string | null>;
   authModalOpen: boolean;
   setAuthModalOpen: (open: boolean) => void;
@@ -75,10 +79,11 @@ function decodeJwtPayload(token: string | null): Record<string, any> | null {
 
 function getTokenExp(token: string | null, fallbackExp?: number): number | null {
   const payload = decodeJwtPayload(token);
-  if (payload && typeof payload.exp === "number") {
-    return payload.exp;
+  if (payload && payload.exp !== undefined && payload.exp !== null) {
+    const num = Number(payload.exp);
+    if (!Number.isNaN(num) && num > 0) return num;
   }
-  return typeof fallbackExp === "number" ? fallbackExp : null;
+  return typeof fallbackExp === "number" && fallbackExp > 0 ? fallbackExp : null;
 }
 
 function computeExpiration(exp: number | null): ExpirationInfo | null {
@@ -102,6 +107,20 @@ function computeExpiration(exp: number | null): ExpirationInfo | null {
   };
 }
 
+function getSavedAuthMode(): "password" | "client_credentials" | "sso" | "unknown" {
+  try {
+    const saved = localStorage.getItem("ava_creds");
+    if (!saved) return "unknown";
+    const creds: AuthCredentials = JSON.parse(saved);
+    if (creds.auth_mode === "password" || creds.auth_mode === "client_credentials" || creds.auth_mode === "sso") {
+      return creds.auth_mode;
+    }
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 function getRefreshableCreds(expectedEnv: string): AuthCredentials | null {
   try {
     const saved = localStorage.getItem("ava_creds");
@@ -110,10 +129,12 @@ function getRefreshableCreds(expectedEnv: string): AuthCredentials | null {
     if (!creds || creds.auth_mode === "sso") return null;
     if (creds.environment && creds.environment !== expectedEnv) return null;
     if (creds.auth_mode === "password") {
-      return creds.username && creds.password ? { ...creds, environment: expectedEnv } : null;
+      return creds.username && creds.password
+        ? { ...creds, environment: expectedEnv, sso_token: "" }
+        : null;
     }
     if (creds.auth_mode === "client_credentials") {
-      return { ...creds, environment: expectedEnv };
+      return { ...creds, environment: expectedEnv, sso_token: "" };
     }
     return null;
   } catch {
@@ -177,6 +198,21 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return Boolean(getRefreshableCreds(env));
   });
 
+  const [authMode, setAuthMode] = useState<"password" | "client_credentials" | "sso" | "unknown">(() =>
+    getSavedAuthMode()
+  );
+
+  const [masterExpiration, setMasterExpiration] = useState<ExpirationInfo | null>(() => {
+    const exp = getTokenExp(localStorage.getItem("ava_master_token"));
+    return computeExpiration(exp);
+  });
+
+  const [impersonatedExpiration, setImpersonatedExpiration] = useState<ExpirationInfo | null>(() => {
+    const exp = getTokenExp(localStorage.getItem("ava_imp_token"));
+    return computeExpiration(exp);
+  });
+
+  const [lastRefreshAt, setLastRefreshAt] = useState<string | null>(null);
   const [isRefreshingToken, setIsRefreshingToken] = useState<boolean>(false);
   const [sessionExpired, setSessionExpired] = useState<boolean>(() => {
     const initialToken = localStorage.getItem("ava_imp_token") || localStorage.getItem("ava_master_token");
@@ -238,6 +274,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     } else {
       localStorage.removeItem("ava_token_exp");
     }
+
+    const mExp = getTokenExp(stateRef.current.masterToken, stateRef.current.userClaims?.exp);
+    setMasterExpiration(computeExpiration(mExp));
+    const iExp = stateRef.current.impersonatedToken
+      ? getTokenExp(stateRef.current.impersonatedToken)
+      : null;
+    setImpersonatedExpiration(computeExpiration(iExp));
+
     return info;
   }, []);
 
@@ -302,13 +346,18 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
           if (needsMasterRefresh && creds) {
             const data = await ApiClient.login(creds);
+            if (!data?.access_token) {
+              throw new Error("Server nevrátil nový přístupový token.");
+            }
             freshMaster = data.access_token;
             masterWasRefreshed = true;
 
+            stateRef.current.masterToken = freshMaster;
             setMasterToken(freshMaster);
             localStorage.setItem("ava_master_token", freshMaster);
 
             if (data.user_claims) {
+              stateRef.current.userClaims = data.user_claims;
               setUserClaims(data.user_claims);
               localStorage.setItem("ava_user_claims", JSON.stringify(data.user_claims));
             }
@@ -326,6 +375,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               );
               if (impRes.success && impRes.access_token) {
                 finalToken = impRes.access_token;
+                stateRef.current.impersonatedToken = impRes.access_token;
                 setImpersonatedToken(impRes.access_token);
                 localStorage.setItem("ava_imp_token", impRes.access_token);
               } else {
@@ -336,9 +386,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               if (impErr instanceof UnauthorizedError && !masterWasRefreshed && creds) {
                 const data = await ApiClient.login(creds);
                 freshMaster = data.access_token;
+                stateRef.current.masterToken = freshMaster;
                 setMasterToken(freshMaster);
                 localStorage.setItem("ava_master_token", freshMaster);
                 if (data.user_claims) {
+                  stateRef.current.userClaims = data.user_claims;
                   setUserClaims(data.user_claims);
                   localStorage.setItem("ava_user_claims", JSON.stringify(data.user_claims));
                 }
@@ -350,6 +402,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 );
                 if (retryRes.success && retryRes.access_token) {
                   finalToken = retryRes.access_token;
+                  stateRef.current.impersonatedToken = retryRes.access_token;
                   setImpersonatedToken(retryRes.access_token);
                   localStorage.setItem("ava_imp_token", retryRes.access_token);
                 } else {
@@ -361,10 +414,15 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             }
           }
 
-          updateExpirationFromToken(finalToken);
+          const newInfo = updateExpirationFromToken(finalToken);
+          if (newInfo?.is_expired) {
+            throw new Error("Obnovený token ze serveru je již vypršelý (zkontrolujte hodiny systému nebo nastavení IDP).");
+          }
+          setLastRefreshAt(new Date().toLocaleTimeString("cs-CZ"));
           setSessionExpired(false);
           setRefreshError(null);
           lastAutoFailRef.current = 0;
+          console.info("[Auth] Token úspěšně obnoven, platnost:", newInfo?.formatted);
           return finalToken;
         } catch (err: any) {
           console.error("Token refresh failed:", err);
@@ -497,6 +555,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, [isLoggedIn, refreshTenants]);
 
   const clearImpersonation = useCallback(() => {
+    stateRef.current.impersonatedToken = null;
+    stateRef.current.impersonatedTenantId = null;
+    stateRef.current.targetOrgCode = null;
     setImpersonatedToken(null);
     setImpersonatedTenantId(null);
     setTargetOrgCode(null);
@@ -512,12 +573,20 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, [updateExpirationFromToken]);
 
   const logout = useCallback(() => {
+    stateRef.current.masterToken = null;
+    stateRef.current.impersonatedToken = null;
+    stateRef.current.impersonatedTenantId = null;
+    stateRef.current.targetOrgCode = null;
+    stateRef.current.userClaims = null;
     setMasterToken(null);
     setImpersonatedToken(null);
     setImpersonatedTenantId(null);
     setTargetOrgCode(null);
     setUserClaims(null);
     setExpiration(null);
+    setMasterExpiration(null);
+    setImpersonatedExpiration(null);
+    setLastRefreshAt(null);
     setTenantsList([]);
     setSessionExpired(false);
     setRefreshError(null);
@@ -539,12 +608,26 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const login = async (creds: AuthCredentials) => {
-    const data = await ApiClient.login(creds);
+    const cleanCreds: AuthCredentials = {
+      ...creds,
+      sso_token: creds.auth_mode === "sso" ? creds.sso_token : "",
+    };
+    const data = await ApiClient.login(cleanCreds);
+
+    stateRef.current.activeEnv = cleanCreds.environment || activeEnv;
+    stateRef.current.masterToken = data.access_token;
+    stateRef.current.impersonatedToken = null;
+    stateRef.current.impersonatedTenantId = null;
+    stateRef.current.targetOrgCode = null;
+    if (data.user_claims) {
+      stateRef.current.userClaims = data.user_claims;
+    }
+
     setMasterToken(data.access_token);
     localStorage.setItem("ava_master_token", data.access_token);
-    localStorage.setItem("ava_creds", JSON.stringify(creds));
+    localStorage.setItem("ava_creds", JSON.stringify(cleanCreds));
 
-    const tId = creds.tenant_id || data.tenant_id || "ASOLEU";
+    const tId = cleanCreds.tenant_id || data.tenant_id || "ASOLEU";
     setMasterTenantId(tId);
     localStorage.setItem("ava_master_tenant_id", tId);
 
@@ -554,9 +637,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
 
     const info = updateExpirationFromToken(data.access_token, data.user_claims?.exp);
-    setCanAutoRefresh(creds.auth_mode !== "sso");
+    setAuthMode(cleanCreds.auth_mode);
+    setCanAutoRefresh(cleanCreds.auth_mode !== "sso");
     setSessionExpired(Boolean(info?.is_expired));
     setRefreshError(null);
+    setLastRefreshAt(new Date().toLocaleTimeString("cs-CZ"));
     lastAutoFailRef.current = 0;
 
     // Reset any impersonation on new login
@@ -621,6 +706,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
 
     if (res.success && res.access_token) {
+      stateRef.current.impersonatedToken = res.access_token;
+      stateRef.current.impersonatedTenantId = targetTenantId;
+      stateRef.current.targetOrgCode = orgCode || null;
+
       setImpersonatedToken(res.access_token);
       setImpersonatedTenantId(targetTenantId);
       setTargetOrgCode(orgCode || null);
@@ -660,9 +749,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         isLoggedIn,
         isImpersonated,
         canAutoRefresh,
+        authMode,
         isRefreshingToken,
         sessionExpired,
         refreshError,
+        lastRefreshAt,
+        masterExpiration,
+        impersonatedExpiration,
         refreshSession,
         authModalOpen,
         setAuthModalOpen,
