@@ -50,7 +50,7 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const REFRESH_BUFFER_SECONDS = 300; // 5 minutes before expiration
+const REFRESH_BUFFER_SECONDS = 120; // 2 minutes before expiration (AVA tokens are typically 10 min)
 const AUTO_REFRESH_FAILURE_COOLDOWN_MS = 30_000; // 30s cooldown on failed background refresh
 
 function decodeJwtPayload(token: string | null): Record<string, any> | null {
@@ -389,8 +389,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     [updateExpirationFromToken]
   );
 
-  // Register global 401 unauthorized handler on ApiClient
+  // Register global 401 unauthorized handler & live token provider on ApiClient
   useEffect(() => {
+    ApiClient.setTokenProvider(() => stateRef.current.impersonatedToken || stateRef.current.masterToken);
     ApiClient.setUnauthorizedHandler(async () => {
       const refreshed = await refreshSession(true);
       if (!refreshed) {
@@ -399,6 +400,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       return refreshed;
     });
     return () => {
+      ApiClient.setTokenProvider(null);
       ApiClient.setUnauthorizedHandler(null);
     };
   }, [refreshSession]);
@@ -468,31 +470,31 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     };
   }, [activeToken, activeEnv, updateExpirationFromToken, refreshSession]);
 
-  // Fetch tenants list using masterToken
+  // Fetch tenants list using masterToken (only on login / env / masterTenant change, not on silent token rotation)
   const refreshTenants = useCallback(async () => {
-    if (!masterToken) return;
-    // Skip if masterToken is already expired; refreshSession will update masterToken and retrigger
-    const exp = getTokenExp(masterToken, userClaims?.exp);
+    const curMaster = stateRef.current.masterToken;
+    if (!curMaster) return;
+    const exp = getTokenExp(curMaster, stateRef.current.userClaims?.exp);
     if (exp && exp <= Math.floor(Date.now() / 1000)) return;
 
     setIsLoadingTenants(true);
     try {
-      const items = await ApiClient.getTenants(activeEnv, masterToken, masterTenantId);
+      const items = await ApiClient.getTenants(activeEnv, curMaster, masterTenantId);
       setTenantsList(items);
     } catch (err) {
       console.warn("Failed to load user tenants:", err);
     } finally {
       setIsLoadingTenants(false);
     }
-  }, [activeEnv, masterToken, masterTenantId, userClaims?.exp]);
+  }, [activeEnv, masterTenantId]);
 
   useEffect(() => {
-    if (masterToken) {
+    if (isLoggedIn) {
       refreshTenants();
     } else {
       setTenantsList([]);
     }
-  }, [masterToken, refreshTenants]);
+  }, [isLoggedIn, refreshTenants]);
 
   const clearImpersonation = useCallback(() => {
     setImpersonatedToken(null);

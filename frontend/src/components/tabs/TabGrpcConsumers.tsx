@@ -101,10 +101,10 @@ export const TabGrpcConsumers: React.FC = () => {
   };
 
   const fetchConsumers = useCallback(async () => {
-    if (!activeToken || !isLoggedIn) return;
+    if (!isLoggedIn) return;
     setLoading(true);
     try {
-      const res = await ApiClient.getGrpcConsumers(activeEnv, activeToken, activeTenantId);
+      const res = await ApiClient.getGrpcConsumers(activeEnv, activeToken || "", activeTenantId);
       setConsumers(res.grpc_consumers || []);
       setAllStatuses(res.all_statuses || {});
     } catch (err) {
@@ -114,7 +114,8 @@ export const TabGrpcConsumers: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [activeEnv, activeToken, activeTenantId, isLoggedIn]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEnv, activeTenantId, isLoggedIn]);
 
   useEffect(() => {
     if (isLoggedIn) {

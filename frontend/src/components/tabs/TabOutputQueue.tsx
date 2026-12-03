@@ -197,7 +197,8 @@ export const TabOutputQueue: React.FC<TabOutputQueueProps> = ({
         fetchQueueWithParams(0);
       }
     }
-  }, [activeEnv, activeToken, activeTenantId, isLoggedIn]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEnv, activeTenantId, isLoggedIn]);
 
   const getItemKey = (item: any) => {
     const recId = item.recordId || item.id || (typeof item.Id === "object" ? item.Id?.RecordId : item.Id) || "";

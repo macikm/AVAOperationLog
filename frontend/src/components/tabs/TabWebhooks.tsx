@@ -61,10 +61,10 @@ export const TabWebhooks: React.FC = () => {
   };
 
   const fetchWebhooks = useCallback(async () => {
-    if (!activeToken || !isLoggedIn) return;
+    if (!isLoggedIn) return;
     setLoading(true);
     try {
-      const res = await ApiClient.getWebhooks(activeEnv, activeToken, activeTenantId);
+      const res = await ApiClient.getWebhooks(activeEnv, activeToken || "", activeTenantId);
       setWebhooks(res.items || []);
       setStatuses(res.statuses || {});
     } catch (err) {
@@ -74,13 +74,14 @@ export const TabWebhooks: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [activeEnv, activeToken, activeTenantId, isLoggedIn]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEnv, activeTenantId, isLoggedIn]);
 
   const fetchRouting = useCallback(async () => {
-    if (!activeToken || !isLoggedIn) return;
+    if (!isLoggedIn) return;
     setLoadingRouting(true);
     try {
-      const res = await ApiClient.getWebhookRouting(activeEnv, activeToken, activeTenantId);
+      const res = await ApiClient.getWebhookRouting(activeEnv, activeToken || "", activeTenantId);
       setRoutings(res.routings || []);
     } catch (err) {
       console.error(err);
@@ -88,7 +89,8 @@ export const TabWebhooks: React.FC = () => {
     } finally {
       setLoadingRouting(false);
     }
-  }, [activeEnv, activeToken, activeTenantId, isLoggedIn]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEnv, activeTenantId, isLoggedIn]);
 
   useEffect(() => {
     if (isLoggedIn) {

@@ -695,19 +695,31 @@ def verify_grpc_consumers_batch(
                 code=c_code,
                 consumer_id=c_id,
             )
-            return key, c_code, c_id, stat
+            return key, c_code, c_id, stat, False
         except Exception as err:
-            return key, c_code, c_id, {"connected": False, "status": "Odpojen", "error": str(err)}
+            if is_unauthorized_error(err):
+                return key, c_code, c_id, None, True
+            return key, c_code, c_id, {"connected": False, "status": "Odpojen", "error": str(err)}, False
 
     # Až 20 paralelních vláken pro bleskové hromadné ověření
+    unauthorized_detected = False
     with ThreadPoolExecutor(max_workers=20) as executor:
         futures = {executor.submit(check_one, t): t for t in targets[:350]}
         for f in as_completed(futures):
-            key, c_code, c_id, stat = f.result()
+            key, c_code, c_id, stat, is_unauth = f.result()
+            if is_unauth:
+                unauthorized_detected = True
+                continue
             if c_code:
                 results[str(c_code)] = stat
             if c_id:
                 results[str(c_id)] = stat
+
+    if unauthorized_detected and not results:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Platnost přístupového tokenu vypršela během hromadného ověřování (HTTP 401 Unauthorized).",
+        )
 
     return {"statuses": results}
 

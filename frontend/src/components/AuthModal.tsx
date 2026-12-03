@@ -79,7 +79,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
     setLoading(true);
     setErrorMsg(null);
 
-    let auth_mode: "password" | "client_credentials" | "sso" = "password";
+    let auth_mode: "password" | "client_credentials" | "sso" = "client_credentials";
     if (ssoToken.trim()) {
       auth_mode = "sso";
     } else if (username.trim() && password) {

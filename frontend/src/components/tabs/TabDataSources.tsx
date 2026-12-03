@@ -178,17 +178,18 @@ export const TabDataSources: React.FC<TabDataSourcesProps> = ({ initialSourceId 
   }, [initialSourceId]);
 
   const fetchSources = useCallback(async () => {
-    if (!activeToken || !isLoggedIn) return;
+    if (!isLoggedIn) return;
     setLoading(true);
     try {
-      const res = await ApiClient.getDataSources(activeEnv, activeToken, activeTenantId, { fetch_all: "true" });
+      const res = await ApiClient.getDataSources(activeEnv, activeToken || "", activeTenantId, { fetch_all: "true" });
       setSources(res.items || []);
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
     }
-  }, [activeEnv, activeToken, activeTenantId, isLoggedIn]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEnv, activeTenantId, isLoggedIn]);
 
   useEffect(() => {
     if (isLoggedIn) {

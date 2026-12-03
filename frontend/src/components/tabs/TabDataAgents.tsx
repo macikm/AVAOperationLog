@@ -111,7 +111,8 @@ export const TabDataAgents: React.FC = () => {
     if (isLoggedIn) {
       fetchAgents();
     }
-  }, [activeEnv, activeToken, activeTenantId, isLoggedIn]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEnv, activeTenantId, isLoggedIn]);
 
   const filteredAgents = useMemo(() => {
     const q = search.toLowerCase().trim();

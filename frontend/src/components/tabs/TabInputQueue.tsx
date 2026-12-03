@@ -117,7 +117,8 @@ export const TabInputQueue: React.FC<TabInputQueueProps> = ({
     if (isLoggedIn && !initialFilters) {
       fetchQueue(0);
     }
-  }, [activeEnv, activeToken, activeTenantId, isLoggedIn]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEnv, activeTenantId, isLoggedIn]);
 
   // Client-side filtering as fallback if API ignores filter params
   const filteredItems = useMemo(() => {

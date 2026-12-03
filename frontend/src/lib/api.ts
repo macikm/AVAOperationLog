@@ -46,12 +46,18 @@ export class UnauthorizedError extends Error {
 }
 
 type UnauthorizedHandler = () => Promise<string | null>;
+type TokenProvider = () => string | null;
 
 export class ApiClient {
   private static unauthorizedHandler: UnauthorizedHandler | null = null;
+  private static tokenProvider: TokenProvider | null = null;
 
   static setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
     this.unauthorizedHandler = handler;
+  }
+
+  static setTokenProvider(provider: TokenProvider | null) {
+    this.tokenProvider = provider;
   }
 
   private static getHeaders(token?: string, tenantId?: string): HeadersInit {
@@ -88,16 +94,21 @@ export class ApiClient {
       tenantId?: string;
       body?: string;
       allowRetry?: boolean;
+      useExplicitToken?: boolean;
     },
     fallbackError: string,
     responseType: "json" | "text" = "json"
   ): Promise<any> {
     const method = opts.method || "GET";
     const allowRetry = opts.allowRetry !== false;
+    // Prefer the latest active token from AuthContext so long-running loops (e.g. batch verify)
+    // seamlessly pick up silently refreshed tokens without resetting UI tabs
+    const effectiveToken =
+      (!opts.useExplicitToken && this.tokenProvider ? this.tokenProvider() : null) || opts.token;
 
     let res = await fetch(url, {
       method,
-      headers: this.getHeaders(opts.token, opts.tenantId),
+      headers: this.getHeaders(effectiveToken, opts.tenantId),
       body: opts.body,
     });
 
@@ -174,7 +185,7 @@ export class ApiClient {
   static async getTenants(env: string, token: string, tenantId: string): Promise<TenantItem[]> {
     const data = await this.fetchWithAuthRetry(
       `/api/tenants?env=${encodeURIComponent(env)}`,
-      { token, tenantId },
+      { token, tenantId, useExplicitToken: true, allowRetry: false },
       "Nepodařilo se načíst seznam tenantů"
     );
     return data.items || [];

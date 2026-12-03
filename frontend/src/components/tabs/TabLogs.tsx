@@ -186,17 +186,18 @@ export const TabLogs: React.FC<TabLogsProps> = ({
     setExpandedMsgIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  // Load agents and sources for dropdowns
+  // Load agents and sources for dropdowns (only on env/tenant/login change, not silent token rotation)
   useEffect(() => {
-    if (activeToken && isLoggedIn) {
-      ApiClient.getDataAgents(activeEnv, activeToken, activeTenantId, { fetch_all: "true" })
+    if (isLoggedIn) {
+      ApiClient.getDataAgents(activeEnv, activeToken || "", activeTenantId, { fetch_all: "true" })
         .then((res) => setDataAgents(res.items || []))
         .catch(console.error);
-      ApiClient.getDataSources(activeEnv, activeToken, activeTenantId, { fetch_all: "true" })
+      ApiClient.getDataSources(activeEnv, activeToken || "", activeTenantId, { fetch_all: "true" })
         .then((res) => setDataSources(res.items || []))
         .catch(console.error);
     }
-  }, [activeEnv, activeToken, activeTenantId, isLoggedIn]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEnv, activeTenantId, isLoggedIn]);
 
   // Initial and refreshed fetch
   const fetchLogs = async (offset = 0, append = false) => {
@@ -247,7 +248,8 @@ export const TabLogs: React.FC<TabLogsProps> = ({
     if (isLoggedIn) {
       fetchLogs(0, false);
     }
-  }, [activeEnv, activeToken, activeTenantId, isLoggedIn]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEnv, activeTenantId, isLoggedIn]);
 
   // Aggregate operations from current fetched logs (ZONE 1)
   const distinctOperations = useMemo(() => {

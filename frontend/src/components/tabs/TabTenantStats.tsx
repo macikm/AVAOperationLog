@@ -203,12 +203,12 @@ export const TabTenantStats: React.FC = () => {
   };
 
   const fetchStats = useCallback(async () => {
-    if (!activeToken || !isLoggedIn) return;
+    if (!isLoggedIn) return;
     setLoading(true);
     try {
       const res = await ApiClient.getApplicationsUsedByTenants(
         activeEnv,
-        activeToken,
+        activeToken || "",
         activeTenantId,
         selectedTenantIds.length > 0 ? selectedTenantIds : undefined,
         includeSmartCheck
@@ -231,7 +231,8 @@ export const TabTenantStats: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [activeEnv, activeToken, activeTenantId, selectedTenantIds, includeSmartCheck, isLoggedIn]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEnv, activeTenantId, selectedTenantIds, includeSmartCheck, isLoggedIn]);
 
   useEffect(() => {
     if (isLoggedIn) {
