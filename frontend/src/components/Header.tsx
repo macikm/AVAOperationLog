@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Settings, Moon, Sun, Shield, User, Globe, LogIn, LogOut } from "lucide-react";
+import React from "react";
+import { Settings, Moon, Sun, Shield, User, Globe, LogIn, LogOut, RefreshCw, AlertTriangle } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { TenantCombobox } from "./TenantCombobox";
 import { AuthModal } from "./AuthModal";
@@ -12,12 +12,17 @@ export const Header: React.FC = () => {
     userClaims,
     expiration,
     isLoggedIn,
+    isImpersonated,
+    canAutoRefresh,
+    isRefreshingToken,
+    sessionExpired,
+    refreshSession,
+    authModalOpen,
+    setAuthModalOpen,
     theme,
     toggleTheme,
     logout,
   } = useAuth();
-
-  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   // User display name & roles
   const userName =
@@ -84,14 +89,68 @@ export const Header: React.FC = () => {
 
             {/* Token Status / Expiration Badge */}
             {isLoggedIn ? (
-              <Badge
-                variant={expiration?.is_expiring ? "warning" : "success"}
-                className="gap-1 text-[11px] cursor-help"
-                title={`Token expirace: ${expiration?.formatted || "Online"} (auto-refresh je aktivní)`}
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse"></span>
-                <span>{expiration?.formatted || "Online"}</span>
-              </Badge>
+              (() => {
+                const isExpired = Boolean(sessionExpired || expiration?.is_expired);
+                const isExpiring = Boolean(!isExpired && expiration?.is_expiring);
+                const tokenScopeLabel = isImpersonated ? "Impersonovaný token" : "Master token";
+                const refreshLabel = canAutoRefresh
+                  ? "auto-refresh aktivní — kliknutím obnovíte nyní"
+                  : "manuální SSO token (bez auto-obnovy) — kliknutím otevřete přihlášení";
+
+                const handleBadgeClick = () => {
+                  if (canAutoRefresh && !isRefreshingToken) {
+                    refreshSession(true);
+                  } else {
+                    setAuthModalOpen(true);
+                  }
+                };
+
+                if (isRefreshingToken) {
+                  return (
+                    <Badge
+                      variant="info"
+                      className="gap-1 text-[11px]"
+                      title="Probíhá obnova přístupového tokenu..."
+                    >
+                      <RefreshCw className="w-3 h-3 animate-spin" />
+                      <span>Obnovuji...</span>
+                    </Badge>
+                  );
+                }
+
+                if (isExpired) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={handleBadgeClick}
+                      className="focus:outline-none"
+                      title={`${tokenScopeLabel} vypršel (${refreshLabel})`}
+                    >
+                      <Badge variant="error" className="gap-1 text-[11px] cursor-pointer hover:opacity-90">
+                        <AlertTriangle className="w-3 h-3" />
+                        <span>Vypršel</span>
+                      </Badge>
+                    </button>
+                  );
+                }
+
+                return (
+                  <button
+                    type="button"
+                    onClick={handleBadgeClick}
+                    className="focus:outline-none"
+                    title={`${tokenScopeLabel} platí ještě: ${expiration?.formatted || "Online"} (${refreshLabel})`}
+                  >
+                    <Badge
+                      variant={isExpiring ? "warning" : "success"}
+                      className="gap-1 text-[11px] cursor-pointer hover:opacity-90"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse"></span>
+                      <span>{expiration?.formatted || "Online"}</span>
+                    </Badge>
+                  </button>
+                );
+              })()
             ) : (
               <Badge variant="error" className="gap-1 text-[11px]">
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>

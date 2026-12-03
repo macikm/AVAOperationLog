@@ -10,11 +10,20 @@ import { TabGrpcConsumers } from "./components/tabs/TabGrpcConsumers";
 import { TabWebhooks } from "./components/tabs/TabWebhooks";
 import { TabTenantStats } from "./components/tabs/TabTenantStats";
 import { useAuth } from "./context/AuthContext";
-import { LogIn } from "lucide-react";
+import { LogIn, AlertTriangle, RefreshCw, Key } from "lucide-react";
 import { Button } from "./components/ui/button";
 
 export const App: React.FC = () => {
-  const { isLoggedIn } = useAuth();
+  const {
+    isLoggedIn,
+    expiration,
+    sessionExpired,
+    refreshError,
+    canAutoRefresh,
+    isRefreshingToken,
+    refreshSession,
+    setAuthModalOpen,
+  } = useAuth();
   const [activeTab, setActiveTab] = useState("logs");
   const [outputQueueParams, setOutputQueueParams] = useState<{
     operation_id?: string;
@@ -81,9 +90,70 @@ export const App: React.FC = () => {
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Pro zobrazení provozních logů, front zpráv a monitoringu agentů se prosím přihlaste svými údaji nebo zadejte platný Bearer Token v nastavení.
             </p>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => setAuthModalOpen(true)}
+              className="gap-1.5"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>Přihlásit se</span>
+            </Button>
           </div>
         ) : (
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+          <>
+            {(sessionExpired || expiration?.is_expired || refreshError) && (
+              <div
+                className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm ${
+                  sessionExpired || expiration?.is_expired
+                    ? "bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-200"
+                    : "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200"
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                  <div className="space-y-0.5">
+                    <div className="font-bold">
+                      {sessionExpired || expiration?.is_expired
+                        ? "Platnost přihlašovacího tokenu vypršela"
+                        : "Nepodařilo se automaticky obnovit přístupový token"}
+                    </div>
+                    <div className="opacity-90">
+                      {refreshError ||
+                        (canAutoRefresh
+                          ? "Zkus obnovit token jedním kliknutím, případně se znovu přihlas v Nastavení."
+                          : "Jsi přihlášen přímým Bearer (SSO) tokenem, který nelze automaticky obnovit. Vlož prosím nový token v Nastavení.")}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {canAutoRefresh && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={isRefreshingToken}
+                      onClick={() => refreshSession(true)}
+                      className="h-7 text-xs gap-1.5"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingToken ? "animate-spin" : ""}`} />
+                      <span>{isRefreshingToken ? "Obnovuji..." : "Obnovit token"}</span>
+                    </Button>
+                  )}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setAuthModalOpen(true)}
+                    className="h-7 text-xs gap-1.5 bg-white dark:bg-slate-900"
+                  >
+                    <Key className="w-3.5 h-3.5" />
+                    <span>Otevřít přihlášení</span>
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
             {/* 7 Tabs Bar */}
             <TabsList className="w-full bg-slate-200/60 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-1 rounded-xl flex flex-wrap h-auto gap-1">
               <TabsTrigger value="logs" className="gap-1.5 py-2 px-3">
@@ -171,7 +241,8 @@ export const App: React.FC = () => {
             <TabsContent value="tenant_stats" className="mt-4">
               <TabTenantStats />
             </TabsContent>
-          </Tabs>
+            </Tabs>
+          </>
         )}
       </main>
     </div>

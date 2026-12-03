@@ -37,7 +37,23 @@ export interface TenantItem {
   orgs?: string[];
 }
 
+export class UnauthorizedError extends Error {
+  status = 401;
+  constructor(message = "Platnost přístupového tokenu vypršela (HTTP 401). Obnovte token nebo se znovu přihlaste.") {
+    super(message);
+    this.name = "UnauthorizedError";
+  }
+}
+
+type UnauthorizedHandler = () => Promise<string | null>;
+
 export class ApiClient {
+  private static unauthorizedHandler: UnauthorizedHandler | null = null;
+
+  static setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
+    this.unauthorizedHandler = handler;
+  }
+
   private static getHeaders(token?: string, tenantId?: string): HeadersInit {
     const headers: HeadersInit = {
       "Content-Type": "application/json",
@@ -50,6 +66,66 @@ export class ApiClient {
       headers["X-Tenant"] = tenantId;
     }
     return headers;
+  }
+
+  private static async parseErrorDetail(res: Response, fallback: string): Promise<string> {
+    try {
+      const data = await res.json();
+      if (data && typeof data === "object" && data.detail) {
+        return String(data.detail);
+      }
+    } catch {
+      // Ignore non-JSON body
+    }
+    return fallback;
+  }
+
+  private static async fetchWithAuthRetry(
+    url: string,
+    opts: {
+      method?: string;
+      token?: string;
+      tenantId?: string;
+      body?: string;
+      allowRetry?: boolean;
+    },
+    fallbackError: string,
+    responseType: "json" | "text" = "json"
+  ): Promise<any> {
+    const method = opts.method || "GET";
+    const allowRetry = opts.allowRetry !== false;
+
+    let res = await fetch(url, {
+      method,
+      headers: this.getHeaders(opts.token, opts.tenantId),
+      body: opts.body,
+    });
+
+    if (res.status === 401 && allowRetry && this.unauthorizedHandler) {
+      const refreshedToken = await this.unauthorizedHandler();
+      if (refreshedToken) {
+        res = await fetch(url, {
+          method,
+          headers: this.getHeaders(refreshedToken, opts.tenantId),
+          body: opts.body,
+        });
+      }
+    }
+
+    if (res.status === 401) {
+      const detail = await this.parseErrorDetail(
+        res,
+        "Platnost přístupového tokenu vypršela (HTTP 401). Obnovte token nebo se znovu přihlaste."
+      );
+      throw new UnauthorizedError(detail);
+    }
+
+    if (!res.ok) {
+      const detail = await this.parseErrorDetail(res, fallbackError);
+      throw new Error(detail);
+    }
+
+    return responseType === "text" ? res.text() : res.json();
   }
 
   static async getEnvironments() {
@@ -65,8 +141,8 @@ export class ApiClient {
       body: JSON.stringify(creds),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: res.statusText }));
-      throw new Error(err.detail || "Přihlášení selhalo");
+      const detail = await this.parseErrorDetail(res, "Přihlášení selhalo");
+      throw new Error(detail);
     }
     return res.json();
   }
@@ -84,19 +160,23 @@ export class ApiClient {
         target_org_code: targetOrgCode,
       }),
     });
+    if (res.status === 401) {
+      const detail = await this.parseErrorDetail(res, "Platnost Master tokenu vypršela (HTTP 401).");
+      throw new UnauthorizedError(detail);
+    }
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: res.statusText }));
-      throw new Error(err.detail || "Impersonace selhala");
+      const detail = await this.parseErrorDetail(res, "Impersonace selhala");
+      throw new Error(detail);
     }
     return res.json();
   }
 
   static async getTenants(env: string, token: string, tenantId: string): Promise<TenantItem[]> {
-    const res = await fetch(`/api/tenants?env=${encodeURIComponent(env)}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Nepodařilo se načíst seznam tenantů");
-    const data = await res.json();
+    const data = await this.fetchWithAuthRetry(
+      `/api/tenants?env=${encodeURIComponent(env)}`,
+      { token, tenantId },
+      "Nepodařilo se načíst seznam tenantů"
+    );
     return data.items || [];
   }
 
@@ -108,14 +188,11 @@ export class ApiClient {
         query.append(k, String(v));
       }
     }
-    const res = await fetch(`/api/logs?${query.toString()}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: res.statusText }));
-      throw new Error(err.detail || "Načtení provozních logů selhalo");
-    }
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/logs?${query.toString()}`,
+      { token, tenantId },
+      "Načtení provozních logů selhalo"
+    );
   }
 
   // --- INPUT QUEUE ---
@@ -126,14 +203,11 @@ export class ApiClient {
         query.append(k, String(v));
       }
     }
-    const res = await fetch(`/api/input-queue?${query.toString()}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: res.statusText }));
-      throw new Error(err.detail || "Načtení vstupní fronty selhalo");
-    }
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/input-queue?${query.toString()}`,
+      { token, tenantId },
+      "Načtení vstupní fronty selhalo"
+    );
   }
 
   // --- OUTPUT QUEUE ---
@@ -144,14 +218,11 @@ export class ApiClient {
         query.append(k, String(v));
       }
     }
-    const res = await fetch(`/api/output-queue?${query.toString()}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: res.statusText }));
-      throw new Error(err.detail || "Načtení výstupní fronty selhalo");
-    }
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/output-queue?${query.toString()}`,
+      { token, tenantId },
+      "Načtení výstupní fronty selhalo"
+    );
   }
 
   static async getRecordPayload(env: string, token: string, tenantId: string, params: Record<string, any>) {
@@ -161,76 +232,76 @@ export class ApiClient {
         query.append(k, String(v));
       }
     }
-    const res = await fetch(`/api/output-queue/payload?${query.toString()}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení těla datového záznamu selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/output-queue/payload?${query.toString()}`,
+      { token, tenantId },
+      "Načtení těla datového záznamu selhalo"
+    );
   }
 
   // --- DATA SOURCES ---
   static async getDataSources(env: string, token: string, tenantId: string, params: Record<string, any> = {}) {
     const query = new URLSearchParams({ env, ...params });
-    const res = await fetch(`/api/data-sources?${query.toString()}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení Data Sources selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/data-sources?${query.toString()}`,
+      { token, tenantId },
+      "Načtení Data Sources selhalo"
+    );
   }
 
   static async getDatasourceInfo(env: string, token: string, tenantId: string, sourceId: string) {
-    const res = await fetch(`/api/data-sources/${encodeURIComponent(sourceId)}/info?env=${encodeURIComponent(env)}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení detailu Data Source selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/data-sources/${encodeURIComponent(sourceId)}/info?env=${encodeURIComponent(env)}`,
+      { token, tenantId },
+      "Načtení detailu Data Source selhalo"
+    );
   }
 
   static async getTransformations(env: string, token: string, tenantId: string, sourceId: string, params: Record<string, any> = {}) {
     const query = new URLSearchParams({ env, ...params });
-    const res = await fetch(`/api/data-sources/${encodeURIComponent(sourceId)}/transformations?${query.toString()}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení transformací selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/data-sources/${encodeURIComponent(sourceId)}/transformations?${query.toString()}`,
+      { token, tenantId },
+      "Načtení transformací selhalo"
+    );
   }
 
   // --- DATA AGENTS ---
   static async getDataAgents(env: string, token: string, tenantId: string, params: Record<string, any> = {}) {
     const query = new URLSearchParams({ env, ...params });
-    const res = await fetch(`/api/data-agents?${query.toString()}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení Data Agentů selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/data-agents?${query.toString()}`,
+      { token, tenantId },
+      "Načtení Data Agentů selhalo"
+    );
   }
 
   static async getAgentConsumers(env: string, token: string, tenantId: string) {
-    const res = await fetch(`/api/data-agents/consumers?env=${encodeURIComponent(env)}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení stavu consumerů agentů selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/data-agents/consumers?env=${encodeURIComponent(env)}`,
+      { token, tenantId },
+      "Načtení stavu consumerů agentů selhalo"
+    );
   }
 
   // --- gRPC CONSUMERS (MESSAGE GATEWAY) ---
   static async getGrpcConsumers(env: string, token: string, tenantId: string) {
-    const res = await fetch(`/api/grpc-consumers?env=${encodeURIComponent(env)}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení gRPC consumerů selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/grpc-consumers?env=${encodeURIComponent(env)}`,
+      { token, tenantId },
+      "Načtení gRPC consumerů selhalo"
+    );
   }
 
   static async getGrpcConsumerStatus(env: string, token: string, tenantId: string, code?: string, id?: string) {
     const query = new URLSearchParams({ env });
     if (code) query.append("code", code);
     if (id) query.append("consumer_id", id);
-    const res = await fetch(`/api/grpc-consumers/status?${query.toString()}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení stavu gRPC consumera selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/grpc-consumers/status?${query.toString()}`,
+      { token, tenantId },
+      "Načtení stavu gRPC consumera selhalo"
+    );
   }
 
   static async verifyGrpcConsumersBatch(
@@ -239,85 +310,91 @@ export class ApiClient {
     tenantId: string,
     items: Array<{ code?: string; id?: string }>
   ) {
-    const res = await fetch("/api/grpc-consumers/verify-batch", {
-      method: "POST",
-      headers: this.getHeaders(token, tenantId),
-      body: JSON.stringify({ env, items }),
-    });
-    if (!res.ok) throw new Error("Hromadné ověření stavu gRPC consumerů selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      "/api/grpc-consumers/verify-batch",
+      {
+        method: "POST",
+        token,
+        tenantId,
+        body: JSON.stringify({ env, items }),
+      },
+      "Hromadné ověření stavu gRPC consumerů selhalo"
+    );
   }
 
   // --- WEBHOOKS ---
   static async getWebhooks(env: string, token: string, tenantId: string) {
-    const res = await fetch(`/api/webhooks?env=${encodeURIComponent(env)}&fetch_statuses=true`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení webhooků selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/webhooks?env=${encodeURIComponent(env)}&fetch_statuses=true`,
+      { token, tenantId },
+      "Načtení webhooků selhalo"
+    );
   }
 
   static async getWebhookDetail(env: string, token: string, tenantId: string, code?: string, id?: string) {
     const query = new URLSearchParams({ env });
     if (code) query.append("code", code);
     if (id) query.append("consumer_id", id);
-    const res = await fetch(`/api/webhooks/detail?${query.toString()}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení detailu webhooku selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/webhooks/detail?${query.toString()}`,
+      { token, tenantId },
+      "Načtení detailu webhooku selhalo"
+    );
   }
 
   static async getWebhookStatus(env: string, token: string, tenantId: string, code?: string, id?: string) {
     const query = new URLSearchParams({ env });
     if (code) query.append("code", code);
     if (id) query.append("consumer_id", id);
-    const res = await fetch(`/api/webhooks/status?${query.toString()}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení stavu webhooku selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/webhooks/status?${query.toString()}`,
+      { token, tenantId },
+      "Načtení stavu webhooku selhalo"
+    );
   }
 
   static async getWebhookRouting(env: string, token: string, tenantId: string) {
-    const res = await fetch(`/api/webhooks/routing?env=${encodeURIComponent(env)}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení směrování zpráv selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/webhooks/routing?env=${encodeURIComponent(env)}`,
+      { token, tenantId },
+      "Načtení směrování zpráv selhalo"
+    );
   }
 
   // --- TENANT STATISTICS ---
   static async getIntegratedApplications(env: string, token: string, tenantId: string) {
-    const res = await fetch(`/api/usage-statistics/applications?env=${encodeURIComponent(env)}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení integrovaných aplikací selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/usage-statistics/applications?env=${encodeURIComponent(env)}`,
+      { token, tenantId },
+      "Načtení integrovaných aplikací selhalo"
+    );
   }
 
   static async getTenantsUsingApplication(env: string, token: string, tenantId: string, appCode?: string) {
     const query = new URLSearchParams({ env });
     if (appCode) query.append("application_code", appCode);
-    const res = await fetch(`/api/usage-statistics/tenants-using-application?${query.toString()}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení využití aplikací selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/usage-statistics/tenants-using-application?${query.toString()}`,
+      { token, tenantId },
+      "Načtení využití aplikací selhalo"
+    );
   }
 
   static async getApplicationsUsedByTenants(env: string, token: string, tenantId: string, tenantIds?: string[], includeSmartCheck: boolean = true) {
-    const res = await fetch("/api/usage-statistics/applications-used-by-tenants", {
-      method: "POST",
-      headers: this.getHeaders(token, tenantId),
-      body: JSON.stringify({
-        env,
-        tenant_ids: tenantIds && tenantIds.length > 0 ? tenantIds : null,
-        include_smart_check_status: includeSmartCheck,
-      }),
-    });
-    if (!res.ok) throw new Error("Načtení aplikací používaných tenanty selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      "/api/usage-statistics/applications-used-by-tenants",
+      {
+        method: "POST",
+        token,
+        tenantId,
+        body: JSON.stringify({
+          env,
+          tenant_ids: tenantIds && tenantIds.length > 0 ? tenantIds : null,
+          include_smart_check_status: includeSmartCheck,
+        }),
+      },
+      "Načtení aplikací používaných tenanty selhalo"
+    );
   }
 
   static async getSmartCheckDetails(
@@ -331,11 +408,11 @@ export class ApiClient {
     const query = new URLSearchParams({ env, result_id: resultId });
     if (targetTenantId) query.append("tenant_id", targetTenantId);
     if (ownerOrgCode) query.append("owner_org_code", ownerOrgCode);
-    const res = await fetch(`/api/smartcheck/details?${query.toString()}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení detailu SmartCheck selhalo");
-    return res.json();
+    return this.fetchWithAuthRetry(
+      `/api/smartcheck/details?${query.toString()}`,
+      { token, tenantId },
+      "Načtení detailu SmartCheck selhalo"
+    );
   }
 
   static async getSmartCheckReport(
@@ -351,10 +428,11 @@ export class ApiClient {
     if (targetTenantId) query.append("tenant_id", targetTenantId);
     if (groupCode) query.append("group_code", groupCode);
     if (ownerOrgCode) query.append("owner_org_code", ownerOrgCode);
-    const res = await fetch(`/api/smartcheck/report?${query.toString()}`, {
-      headers: this.getHeaders(token, tenantId),
-    });
-    if (!res.ok) throw new Error("Načtení reportu SmartCheck selhalo");
-    return res.text();
+    return this.fetchWithAuthRetry(
+      `/api/smartcheck/report?${query.toString()}`,
+      { token, tenantId },
+      "Načtení reportu SmartCheck selhalo",
+      "text"
+    );
   }
 }

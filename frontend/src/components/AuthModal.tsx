@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Key, Shield, Globe, Lock, User, Eye, EyeOff, LogOut } from "lucide-react";
+import { Key, Shield, Globe, Lock, User, Eye, EyeOff, LogOut, RefreshCw, AlertTriangle } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { AuthCredentials, ApiClient } from "../lib/api";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./ui/dialog";
@@ -13,7 +13,18 @@ interface AuthModalProps {
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
-  const { activeEnv, setActiveEnv, login, logout, isLoggedIn, expiration } = useAuth();
+  const {
+    activeEnv,
+    setActiveEnv,
+    login,
+    logout,
+    isLoggedIn,
+    expiration,
+    canAutoRefresh,
+    isRefreshingToken,
+    sessionExpired,
+    refreshSession,
+  } = useAuth();
 
   const [environments, setEnvironments] = useState<Record<string, string>>({
     Produkce: "avaplace.com",
@@ -115,13 +126,51 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
           </DialogDescription>
         </DialogHeader>
 
-        {isLoggedIn && expiration && (
-          <div className="p-2.5 rounded-lg bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 text-xs text-teal-900 dark:text-teal-200 flex items-center justify-between">
+        {isLoggedIn && (
+          <div
+            className={`p-2.5 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+              sessionExpired || expiration?.is_expired
+                ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200"
+                : "bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800 text-teal-900 dark:text-teal-200"
+            }`}
+          >
             <div className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span>Aktivní relace: Token platný ještě <b>{expiration.formatted}</b></span>
+              {sessionExpired || expiration?.is_expired ? (
+                <>
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+                  <span>Relace vypršela: <b>Token již není platný</b></span>
+                </>
+              ) : (
+                <>
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <span>Aktivní relace: Token platný ještě <b>{expiration?.formatted || "Online"}</b></span>
+                </>
+              )}
             </div>
-            <Badge variant="success">Auto-refresh aktivní</Badge>
+            <div className="flex items-center gap-1.5">
+              {canAutoRefresh ? (
+                <>
+                  <Badge variant={sessionExpired || expiration?.is_expired ? "error" : "success"}>
+                    Auto-refresh aktivní
+                  </Badge>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isRefreshingToken}
+                    onClick={() => refreshSession(true)}
+                    className="h-6 text-[11px] px-2 gap-1 bg-white dark:bg-slate-900"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isRefreshingToken ? "animate-spin" : ""}`} />
+                    <span>Obnovit</span>
+                  </Button>
+                </>
+              ) : (
+                <Badge variant={sessionExpired || expiration?.is_expired ? "error" : "warning"}>
+                  Manuální token (bez auto-obnovy)
+                </Badge>
+              )}
+            </div>
           </div>
         )}
 

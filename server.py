@@ -1,6 +1,7 @@
 import os
 import json
 import logging
+import requests
 from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, Header, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -43,6 +44,38 @@ def extract_token_and_tenant(
     token = authorization.replace("Bearer ", "").strip()
     tenant_id = (x_tenant or "").strip()
     return token, tenant_id
+
+
+def is_unauthorized_error(exc: Exception) -> bool:
+    if isinstance(exc, HTTPException) and exc.status_code == status.HTTP_401_UNAUTHORIZED:
+        return True
+    if isinstance(exc, requests.exceptions.HTTPError):
+        if exc.response is not None and exc.response.status_code == 401:
+            return True
+    msg = str(exc)
+    return "401" in msg and ("Unauthorized" in msg or "401 Client Error" in msg or "401 Error" in msg)
+
+
+def raise_api_error(exc: Exception, fallback_message: Optional[str] = None):
+    if isinstance(exc, HTTPException):
+        raise exc
+    if is_unauthorized_error(exc):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Platnost přístupového tokenu vypršela nebo je token neplatný (HTTP 401 Unauthorized).",
+        )
+    if isinstance(exc, requests.exceptions.HTTPError) and exc.response is not None:
+        code = exc.response.status_code
+        parsed = api_client.parse_response_error(exc.response)
+        if code == 403:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Nedostatečná oprávnění (HTTP 403 Forbidden): {parsed}",
+            )
+        if code in (400, 404, 409, 422, 429):
+            raise HTTPException(status_code=code, detail=parsed)
+        raise HTTPException(status_code=502 if code >= 500 else code, detail=parsed or str(exc))
+    raise HTTPException(status_code=500, detail=fallback_message or str(exc))
 
 
 # --- HEALTH CHECKS ---
@@ -136,6 +169,12 @@ def impersonate(
         client_id=req.client_id,
     )
 
+    if not imp_token and log_info and "401" in str(log_info) and "Unauthorized" in str(log_info):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Platnost Master tokenu vypršela (HTTP 401 Unauthorized).",
+        )
+
     claims = api_client.parse_jwt_token(imp_token) if imp_token else {}
     expiration = api_client.get_token_expiration_info(imp_token) if imp_token else {}
 
@@ -165,7 +204,7 @@ def get_user_tenants(
         return {"items": tenants, "totalCount": len(tenants)}
     except Exception as e:
         logger.error(f"Error fetching tenants: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 # --- TAB 1: PROVOZNÍ LOGY (OperatingLogs) ---
@@ -213,7 +252,7 @@ def get_operating_logs(
         return {"items": items, "totalCount": total, "limit": limit, "offset": offset}
     except Exception as e:
         logger.error(f"Error fetching logs: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 # --- TAB 2: VSTUPNÍ FRONTA (SourcingData) ---
@@ -281,7 +320,7 @@ def get_input_queue(
         return {"items": items, "totalCount": total, "limit": limit, "offset": offset}
     except Exception as e:
         logger.error(f"Error fetching input queue: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 # --- TAB 3: VÝSTUPNÍ FRONTA (QueryingData) ---
@@ -335,7 +374,7 @@ def get_output_queue(
         }
     except Exception as e:
         logger.error(f"Error fetching output queue: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 @app.get("/api/output-queue/payload")
@@ -368,7 +407,7 @@ def get_record_payload(
         return {"payload": payload}
     except Exception as e:
         logger.error(f"Error fetching payload: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 # --- TAB 4: DATA SOURCES ---
@@ -401,7 +440,7 @@ def get_data_sources(
             return {"items": items, "totalCount": total}
     except Exception as e:
         logger.error(f"Error fetching data sources: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 @app.get("/api/data-sources/{source_id}/info")
@@ -419,7 +458,7 @@ def get_datasource_info(
         return {"data": info}
     except Exception as e:
         logger.error(f"Error fetching datasource info: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 @app.get("/api/data-sources/{source_id}/transformations")
@@ -452,7 +491,7 @@ def get_transformations(
         return {"items": items, "totalCount": total}
     except Exception as e:
         logger.error(f"Error fetching transformations: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 # --- TAB 5: DATA AGENTS ---
@@ -488,7 +527,7 @@ def get_data_agents(
             return {"items": items, "totalCount": total}
     except Exception as e:
         logger.error(f"Error fetching data agents: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 @app.get("/api/data-agents/consumers")
@@ -534,7 +573,7 @@ def get_data_agent_consumers(
         }
     except Exception as e:
         logger.error(f"Error fetching agent consumers: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 @app.get("/api/grpc-consumers")
@@ -580,7 +619,7 @@ def get_grpc_consumers(
         }
     except Exception as e:
         logger.error(f"Error fetching grpc consumers: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 @app.get("/api/grpc-consumers/status")
@@ -728,7 +767,7 @@ def get_webhooks(
         return {"items": webhooks, "statuses": statuses}
     except Exception as e:
         logger.error(f"Error fetching webhooks: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 @app.get("/api/webhooks/detail")
@@ -753,7 +792,7 @@ def get_webhook_detail(
         return {"detail": normalize_webhook_dict(detail)}
     except Exception as e:
         logger.error(f"Error fetching webhook detail: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 @app.get("/api/webhooks/status")
@@ -778,7 +817,7 @@ def get_webhook_status(
         return {"status": stat, "log": log_info}
     except Exception as e:
         logger.error(f"Error fetching webhook status: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 @app.get("/api/webhooks/routing")
@@ -796,7 +835,7 @@ def get_webhook_routing(
         return {"message_types": msg_types, "routings": routings}
     except Exception as e:
         logger.error(f"Error fetching routing: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 # --- TAB 7: STATISTIKA TENANTŮ & USAGE ---
@@ -815,7 +854,7 @@ def get_integrated_applications(
         return {"items": items}
     except Exception as e:
         logger.error(f"Error fetching integrated applications: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 @app.get("/api/usage-statistics/tenants-using-application")
@@ -834,7 +873,7 @@ def get_tenants_using_application(
         return {"items": items}
     except Exception as e:
         logger.error(f"Error fetching usage statistics: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 class UsedAppsRequest(BaseModel):
@@ -864,7 +903,7 @@ def get_applications_used_by_tenants(
         return {"items": items}
     except Exception as e:
         logger.error(f"Error fetching apps used by tenants: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 @app.get("/api/smartcheck/report")
@@ -912,7 +951,7 @@ def get_smartcheck_report(
         return Response(content=content, media_type=content_type)
     except Exception as e:
         logger.error(f"Error fetching smart check report: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_api_error(e)
 
 
 @app.get("/api/smartcheck/details")
@@ -983,6 +1022,8 @@ def get_smartcheck_details(
             result_id=result_id,
         )
     except Exception as e_det:
+        if is_unauthorized_error(e_det):
+            raise_api_error(e_det)
         logger.info(f"fetch_smartcheck_result_details returned error ({e_det}), synthesizing from adhocReport...")
 
     # 2. Vždy se pokusíme načíst i adhocReport – obsahuje přesné textové nálezy (ERROR, WARNING),
@@ -997,6 +1038,8 @@ def get_smartcheck_details(
         )
         report_text = content.decode("utf-8", errors="replace") if isinstance(content, bytes) else str(content)
     except Exception as e_rep:
+        if is_unauthorized_error(e_rep):
+            raise_api_error(e_rep)
         logger.info(f"fetch_smartcheck_report returned: {e_rep}")
 
     if details and isinstance(details, dict):
