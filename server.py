@@ -535,6 +535,80 @@ def get_data_agents(
         raise_api_error(e)
 
 
+@app.get("/api/data-agents/by-code")
+def get_data_agent_by_code(
+    code: str,
+    client_id: Optional[str] = None,
+    env: str = "Produkce",
+    authorization: Optional[str] = Header(None),
+    x_tenant: Optional[str] = Header(None),
+):
+    """Vyhledá Data Agenta podle kódu (v aktuálním tenantovi, případně automatickou impersonací podle prefixu kódu)."""
+    token, tenant_id = extract_token_and_tenant(authorization, x_tenant)
+    _, api_url = get_environment_urls(env)
+
+    import re
+
+    target_codes = {c.strip().lower() for c in [code, client_id] if c and str(c).strip()}
+
+    def find_matching_agent(items: list):
+        if not isinstance(items, list):
+            return None
+        for ag in items:
+            if not isinstance(ag, dict):
+                continue
+            ag_code = str(ag.get("code") or "").strip().lower()
+            ag_custom = str(ag.get("customCode") or "").strip().lower()
+            if ag_code and ag_code in target_codes:
+                return ag
+            if ag_custom and ag_custom in target_codes:
+                return ag
+        # Fallback: match by customCode suffix inside consumer code
+        for ag in items:
+            if not isinstance(ag, dict):
+                continue
+            ag_custom = str(ag.get("customCode") or "").strip().lower()
+            if ag_custom and len(ag_custom) >= 8:
+                for tc in target_codes:
+                    if tc.endswith(ag_custom):
+                        return ag
+        return None
+
+    try:
+        # 1. Zkusíme najít agenta v aktuálním tenantovi
+        local_items = api_client.fetch_all_data_agents(
+            api_url, token, tenant_id, filters={"include_deleted": True}
+        )
+        matched = find_matching_agent(local_items)
+        if matched:
+            return {"agent": matched, "tenant_id": tenant_id, "impersonated": False}
+
+        # 2. Pokud se nenalezl, zkusíme vyextrahovat child Tenant ID z prefixu kódu (např. "ASBCzechRe-<uuid>-...")
+        m = re.match(
+            r"^([A-Za-z0-9_]+-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?:-|$)",
+            code.strip(),
+        )
+        inferred_tid = m.group(1) if m else None
+        if inferred_tid and inferred_tid.lower() != (tenant_id or "").lower():
+            imp_token, _ = api_client.fetch_impersonation_token(
+                api_url=api_url,
+                master_token=token,
+                target_tenant_id=inferred_tid,
+            )
+            if imp_token:
+                child_items = api_client.fetch_all_data_agents(
+                    api_url, imp_token, inferred_tid, filters={"include_deleted": True}
+                )
+                matched = find_matching_agent(child_items)
+                if matched:
+                    return {"agent": matched, "tenant_id": inferred_tid, "impersonated": True}
+
+        return {"agent": None, "tenant_id": inferred_tid or tenant_id, "impersonated": False}
+    except Exception as e:
+        logger.error(f"Error looking up data agent by code '{code}': {e}")
+        raise_api_error(e)
+
+
 @app.get("/api/data-agents/consumers")
 def get_data_agent_consumers(
     env: str = "Produkce",

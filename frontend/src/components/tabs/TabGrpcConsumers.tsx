@@ -20,6 +20,7 @@ import {
   ArrowDown,
   ArrowUp,
   Square,
+  Bot,
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { ApiClient } from "../../lib/api";
@@ -28,6 +29,7 @@ import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
 import { Card } from "../ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../ui/dialog";
+import { formatDateTime } from "../../lib/utils";
 
 type ConnectionStatus = "connected" | "disconnected" | "unverified";
 type QueueFilter = "all" | "with_messages" | "ready" | "unacked" | "unprocessable";
@@ -65,6 +67,64 @@ function extractQueueMetrics(stat: any): QueueMetrics {
   return { ready, total, unacked, unprocessable, health: health ? String(health) : null, hasMetrics };
 }
 
+interface ParsedCustomProperty {
+  key: string;
+  value: string;
+}
+
+function parseAgentCustomProperties(raw: any): ParsedCustomProperty[] {
+  if (!raw) return [];
+  let data = raw;
+  if (typeof data === "string") {
+    try {
+      data = JSON.parse(data);
+    } catch {
+      return [{ key: "value", value: data }];
+    }
+  }
+  if (Array.isArray(data)) {
+    return data.map((item, idx) => {
+      if (item && typeof item === "object") {
+        const k = item.key ?? item.Key ?? item.name ?? item.Name ?? item.code ?? item.Code;
+        const v = item.value ?? item.Value;
+        if (k !== undefined) {
+          const valStr =
+            v === null || v === undefined
+              ? ""
+              : typeof v === "object"
+                ? JSON.stringify(v, null, 2)
+                : String(v);
+          return { key: String(k), value: valStr };
+        }
+        return { key: `#${idx + 1}`, value: JSON.stringify(item, null, 2) };
+      }
+      return { key: `#${idx + 1}`, value: String(item ?? "") };
+    });
+  }
+  if (typeof data === "object") {
+    return Object.entries(data).map(([k, v]) => ({
+      key: k,
+      value: v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v, null, 2) : String(v),
+    }));
+  }
+  return [];
+}
+
+function formatAgentSimpleValue(val: any): string {
+  if (val === null || val === undefined || val === "") return "-";
+  if (Array.isArray(val)) {
+    if (val.length === 0) return "-";
+    if (val.every((item) => item === null || typeof item !== "object")) {
+      return val.join(", ");
+    }
+    return JSON.stringify(val, null, 2);
+  }
+  if (typeof val === "object") {
+    return JSON.stringify(val, null, 2);
+  }
+  return String(val);
+}
+
 export const TabGrpcConsumers: React.FC = () => {
   const { activeEnv, activeToken, activeTenantId, isLoggedIn } = useAuth();
 
@@ -80,6 +140,14 @@ export const TabGrpcConsumers: React.FC = () => {
   const [selectedConsumer, setSelectedConsumer] = useState<any | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [consumerStatusData, setConsumerStatusData] = useState<{ status: any; log: string } | null>(null);
+  const [loadingAgentDetail, setLoadingAgentDetail] = useState(false);
+  const [agentDetailData, setAgentDetailData] = useState<{
+    agent: any | null;
+    tenantId?: string;
+    impersonated?: boolean;
+    error?: string;
+  } | null>(null);
+  const agentCacheRef = useRef<Record<string, { agent: any | null; tenantId?: string; impersonated?: boolean }>>({});
   const [modalTab, setModalTab] = useState<"metrics" | "log" | "json">("metrics");
 
   // Manual code entry
@@ -118,6 +186,7 @@ export const TabGrpcConsumers: React.FC = () => {
   }, [activeEnv, activeTenantId, isLoggedIn]);
 
   useEffect(() => {
+    agentCacheRef.current = {};
     if (isLoggedIn) {
       fetchConsumers();
     }
@@ -162,19 +231,54 @@ export const TabGrpcConsumers: React.FC = () => {
     [allStatuses]
   );
 
-  // Inspect live status by consumer code or id
-  const inspectConsumer = async (c: any) => {
+  // Inspect live status by consumer code or id (+ parallel Data Agent lookup by code)
+  const inspectConsumer = async (c: any, forceRefreshAgent: boolean = false) => {
     const code = c.code || "";
     const cid = c.id || "";
-    if ((!code && !cid) || !activeToken) return;
+    const clientId = c.clientId || "";
+    if ((!code && !cid) || !isLoggedIn) return;
 
     setSelectedConsumer(c);
     setModalTab("metrics");
     setLoadingStatus(true);
     setConsumerStatusData(null);
 
+    // 1. Paralelní dohledání detailu Data Agenta podle kódu konzumera
+    const lookupCode = code || clientId || cid;
+    const cacheKey = `${activeEnv}::${activeTenantId}::${lookupCode.toLowerCase()}`;
+    if (!forceRefreshAgent && agentCacheRef.current[cacheKey]) {
+      setAgentDetailData(agentCacheRef.current[cacheKey]);
+      setLoadingAgentDetail(false);
+    } else if (lookupCode) {
+      setLoadingAgentDetail(true);
+      setAgentDetailData(null);
+      ApiClient.getDataAgentByCode(activeEnv, activeToken || "", activeTenantId, lookupCode, clientId || undefined)
+        .then((agentRes) => {
+          const entry = {
+            agent: agentRes?.agent || null,
+            tenantId: agentRes?.tenant_id,
+            impersonated: Boolean(agentRes?.impersonated),
+          };
+          agentCacheRef.current[cacheKey] = entry;
+          setAgentDetailData(entry);
+        })
+        .catch((err: any) => {
+          setAgentDetailData({
+            agent: null,
+            error: String(err?.message || err || "Nepodařilo se načíst detail Data Agenta."),
+          });
+        })
+        .finally(() => {
+          setLoadingAgentDetail(false);
+        });
+    } else {
+      setAgentDetailData(null);
+      setLoadingAgentDetail(false);
+    }
+
+    // 2. Načtení live stavu a metrik z Message Gateway
     try {
-      const res = await ApiClient.getGrpcConsumerStatus(activeEnv, activeToken, activeTenantId, code || undefined, cid || undefined);
+      const res = await ApiClient.getGrpcConsumerStatus(activeEnv, activeToken || "", activeTenantId, code || undefined, cid || undefined);
       setConsumerStatusData({ status: res.status, log: res.log || "" });
 
       // Update live status map so the row in table updates dynamically
@@ -879,21 +983,21 @@ export const TabGrpcConsumers: React.FC = () => {
       {/* --- DETAIL / INSPECTION MODAL --- */}
       {selectedConsumer && (
         <Dialog open={Boolean(selectedConsumer)} onOpenChange={(open) => !open && setSelectedConsumer(null)}>
-          <DialogContent className="max-w-4xl max-h-[85vh] flex flex-col p-0 overflow-hidden">
+          <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col p-0 overflow-hidden">
             <DialogHeader className="p-4 pb-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between pr-6">
                 <div className="flex items-center gap-2">
-                  <Activity className="w-5 h-5 text-teal-600" />
+                  <Activity className="w-5 h-5 text-teal-600 shrink-0" />
                   <div>
                     <DialogTitle className="text-base font-bold text-slate-900 dark:text-slate-100">
                       Live stav a metriky gRPC consumera
                     </DialogTitle>
-                    <DialogDescription className="text-xs text-slate-500 font-mono">
+                    <DialogDescription className="text-xs text-slate-500 font-mono break-all">
                       {selectedConsumer.code || selectedConsumer.id}
                     </DialogDescription>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   {consumerStatusData?.status && (
                     consumerStatusData.status.connected ||
                     consumerStatusData.status.isConnected ||
@@ -912,11 +1016,11 @@ export const TabGrpcConsumers: React.FC = () => {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => inspectConsumer(selectedConsumer)}
-                    disabled={loadingStatus}
+                    onClick={() => inspectConsumer(selectedConsumer, true)}
+                    disabled={loadingStatus || loadingAgentDetail}
                     className="h-7 text-xs gap-1"
                   >
-                    <RefreshCw className={`w-3 h-3 ${loadingStatus ? "animate-spin" : ""}`} />
+                    <RefreshCw className={`w-3 h-3 ${loadingStatus || loadingAgentDetail ? "animate-spin" : ""}`} />
                     <span>Obnovit</span>
                   </Button>
                 </div>
@@ -963,7 +1067,7 @@ export const TabGrpcConsumers: React.FC = () => {
               </div>
             </DialogHeader>
 
-            <div className="p-4 flex-grow overflow-y-auto max-h-[60vh] text-xs">
+            <div className="p-4 flex-grow overflow-y-auto max-h-[68vh] text-xs">
               {loadingStatus ? (
                 <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-400">
                   <RefreshCw className="w-6 h-6 animate-spin text-teal-600" />
@@ -1040,6 +1144,200 @@ export const TabGrpcConsumers: React.FC = () => {
                             {selectedConsumer.clientId || "-"}
                           </div>
                         </div>
+                      </div>
+
+                      {/* Detail spárovaného Data Agenta (včetně customProperties jako MachineName, Version, ...) */}
+                      <div className="rounded-lg border border-teal-200/80 dark:border-teal-900/60 bg-teal-50/20 dark:bg-teal-950/15 overflow-hidden">
+                        <div className="px-3 py-2 bg-teal-50/80 dark:bg-teal-950/40 border-b border-teal-200/60 dark:border-teal-900/60 flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                            <Bot className="w-4 h-4 text-teal-600" />
+                            <span>Detail Data Agenta (podle kódu konzumera)</span>
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {loadingAgentDetail && (
+                              <span className="text-[11px] text-teal-600 flex items-center gap-1">
+                                <RefreshCw className="w-3 h-3 animate-spin" /> Dohledávám agenta...
+                              </span>
+                            )}
+                            {!loadingAgentDetail && agentDetailData?.agent && (
+                              <>
+                                {agentDetailData.impersonated && agentDetailData.tenantId && (
+                                  <Badge variant="info" className="font-mono text-[10px]">
+                                    Tenant: {agentDetailData.tenantId}
+                                  </Badge>
+                                )}
+                                {agentDetailData.agent.deleted || agentDetailData.agent.isDeleted ? (
+                                  <Badge variant="error">Smazáno</Badge>
+                                ) : agentDetailData.agent.enabled === false ? (
+                                  <Badge variant="warning">Zakázáno</Badge>
+                                ) : (
+                                  <Badge variant="success">Aktivní</Badge>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {loadingAgentDetail ? (
+                          <div className="p-4 text-slate-400 flex items-center gap-2">
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin text-teal-600" />
+                            <span>Načítám parametry Data Agenta z API...</span>
+                          </div>
+                        ) : agentDetailData?.agent ? (() => {
+                          const ag = agentDetailData.agent;
+                          const customProps = parseAgentCustomProperties(ag.customProperties);
+                          const scalarEntries = Object.entries(ag).filter(([k, v]) => {
+                            if (k === "customProperties") return false;
+                            if (v !== null && typeof v === "object" && !Array.isArray(v)) return false;
+                            if (Array.isArray(v) && v.some((x) => x !== null && typeof x === "object")) return false;
+                            return true;
+                          });
+                          const complexEntries = Object.entries(ag).filter(([k, v]) => {
+                            if (k === "customProperties") return false;
+                            if (v !== null && typeof v === "object" && !Array.isArray(v)) return true;
+                            if (Array.isArray(v) && v.some((x) => x !== null && typeof x === "object")) return true;
+                            return false;
+                          });
+
+                          return (
+                            <div className="p-3 space-y-3 bg-white dark:bg-slate-950/40">
+                              {/* Vlastní parametry agenta (customProperties: MachineName, Version, AutoRefreshStatusInterval...) */}
+                              <div className="rounded-lg border border-teal-200/70 dark:border-teal-900/50 overflow-hidden">
+                                <div className="px-3 py-1.5 bg-teal-50/60 dark:bg-teal-950/30 border-b border-teal-200/50 dark:border-teal-900/50 flex items-center justify-between">
+                                  <span className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                                    <SlidersHorizontal className="w-3.5 h-3.5 text-teal-600" />
+                                    <span>Vlastní parametry (customProperties)</span>
+                                  </span>
+                                  <Badge variant={customProps.length > 0 ? "info" : "neutral"}>
+                                    {customProps.length}{" "}
+                                    {customProps.length === 1
+                                      ? "položka"
+                                      : customProps.length >= 2 && customProps.length <= 4
+                                      ? "položky"
+                                      : "položek"}
+                                  </Badge>
+                                </div>
+                                {customProps.length === 0 ? (
+                                  <div className="px-3 py-2 text-slate-400 italic">
+                                    Agent nemá definovány žádné customProperties.
+                                  </div>
+                                ) : (
+                                  <table className="w-full text-left border-collapse text-xs">
+                                    <thead>
+                                      <tr className="border-b border-teal-100 dark:border-teal-950 text-[11px] text-slate-500 bg-slate-50/50 dark:bg-slate-900/40">
+                                        <th className="py-1.5 px-3 font-semibold w-2/5">Klíč (Key)</th>
+                                        <th className="py-1.5 px-3 font-semibold">Hodnota (Value)</th>
+                                        <th className="py-1.5 px-2 w-8"></th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-teal-100/70 dark:divide-teal-950/60">
+                                      {customProps.map((cp, idx) => (
+                                        <tr key={`${cp.key}-${idx}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                                          <td className="py-1.5 px-3 font-mono font-semibold text-teal-800 dark:text-teal-300 align-top break-all">
+                                            {cp.key}
+                                          </td>
+                                          <td className="py-1.5 px-3 font-mono text-slate-800 dark:text-slate-200 align-top whitespace-pre-wrap break-all select-text">
+                                            {cp.value !== "" ? cp.value : <span className="text-slate-400 italic">(prázdné)</span>}
+                                          </td>
+                                          <td className="py-1.5 px-2 text-right align-top">
+                                            {cp.value !== "" && (
+                                              <button
+                                                type="button"
+                                                onClick={() => copyToClipboard(cp.value)}
+                                                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5"
+                                                title="Kopírovat hodnotu"
+                                              >
+                                                {copiedText === cp.value ? (
+                                                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                                ) : (
+                                                  <Copy className="w-3.5 h-3.5" />
+                                                )}
+                                              </button>
+                                            )}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                )}
+                              </div>
+
+                              {/* Standardní parametry agenta */}
+                              <div className="rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
+                                <table className="w-full text-left border-collapse text-xs">
+                                  <thead>
+                                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 text-[11px] text-slate-500 font-semibold">
+                                      <th className="py-1.5 px-3 w-2/5">Parametr agenta</th>
+                                      <th className="py-1.5 px-3">Hodnota</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                    {scalarEntries.map(([k, v]) => {
+                                      const isDateKey = k === "utcCreatedOn" || k === "utcModifiedOn";
+                                      const isBool = typeof v === "boolean";
+                                      const displayVal = isDateKey && v ? formatDateTime(String(v)) : formatAgentSimpleValue(v);
+
+                                      return (
+                                        <tr key={k} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
+                                          <td className="py-1.5 px-3 font-semibold text-slate-500 dark:text-slate-400 align-top">
+                                            {k}
+                                          </td>
+                                          <td className="py-1.5 px-3 font-mono text-[11px] text-slate-800 dark:text-slate-200 break-all align-top">
+                                            {isBool ? (
+                                              <Badge variant={k === "deleted" ? (v ? "error" : "neutral") : v ? "success" : "neutral"}>
+                                                {String(v)}
+                                              </Badge>
+                                            ) : (
+                                              <div className="flex items-start justify-between gap-2">
+                                                <span className="select-text">{displayVal}</span>
+                                                {(k === "id" || k === "code") && v && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => copyToClipboard(String(v))}
+                                                    className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+                                                    title={`Kopírovat ${k}`}
+                                                  >
+                                                    {copiedText === String(v) ? (
+                                                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                                    ) : (
+                                                      <Copy className="w-3.5 h-3.5" />
+                                                    )}
+                                                  </button>
+                                                )}
+                                              </div>
+                                            )}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+
+                              {/* Případné další vnořené objekty agenta */}
+                              {complexEntries.length > 0 && (
+                                <div className="space-y-2">
+                                  {complexEntries.map(([k, v]) => (
+                                    <div key={k} className="rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
+                                      <div className="px-3 py-1 bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 font-semibold text-slate-600 dark:text-slate-300">
+                                        {k}
+                                      </div>
+                                      <pre className="p-2.5 bg-slate-950 text-emerald-400 font-mono text-[11px] max-h-40 overflow-auto whitespace-pre-wrap break-all">
+                                        {JSON.stringify(v, null, 2)}
+                                      </pre>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })() : (
+                          <div className="px-3 py-2.5 text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-950/30">
+                            {agentDetailData?.error
+                              ? `Nepodařilo se načíst detail agenta: ${agentDetailData.error}`
+                              : `Pro kód '${selectedConsumer.code || selectedConsumer.id}' nebyl nalezen odpovídající Data Agent.`}
+                          </div>
+                        )}
                       </div>
 
                       {/* Kompletní přehledová tabulka všech vrácených metrik z Message Gateway */}
@@ -1127,26 +1425,51 @@ export const TabGrpcConsumers: React.FC = () => {
                   </pre>
                 </div>
               ) : (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-700 dark:text-slate-300">
-                      JSON odpověď ze serveru:
-                    </span>
-                    {consumerStatusData?.status && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => copyToClipboard(JSON.stringify(consumerStatusData.status, null, 2))}
-                        className="h-6 text-[10px] gap-1"
-                      >
-                        <Copy className="w-3 h-3" />
-                        <span>Kopírovat JSON</span>
-                      </Button>
-                    )}
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-700 dark:text-slate-300">
+                        JSON odpověď ze serveru (Message Gateway):
+                      </span>
+                      {consumerStatusData?.status && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => copyToClipboard(JSON.stringify(consumerStatusData.status, null, 2))}
+                          className="h-6 text-[10px] gap-1"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>Kopírovat JSON</span>
+                        </Button>
+                      )}
+                    </div>
+                    <pre className="p-3 bg-slate-950 text-cyan-300 font-mono text-[11px] rounded-lg overflow-x-auto whitespace-pre-wrap leading-relaxed max-h-[35vh]">
+                      {JSON.stringify(consumerStatusData?.status || selectedConsumer, null, 2)}
+                    </pre>
                   </div>
-                  <pre className="p-3 bg-slate-950 text-cyan-300 font-mono text-[11px] rounded-lg overflow-x-auto whitespace-pre-wrap leading-relaxed max-h-[45vh]">
-                    {JSON.stringify(consumerStatusData?.status || selectedConsumer, null, 2)}
-                  </pre>
+
+                  {agentDetailData?.agent && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                          <Bot className="w-3.5 h-3.5 text-teal-600" />
+                          <span>JSON definice Data Agenta:</span>
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => copyToClipboard(JSON.stringify(agentDetailData.agent, null, 2))}
+                          className="h-6 text-[10px] gap-1"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>Kopírovat JSON agenta</span>
+                        </Button>
+                      </div>
+                      <pre className="p-3 bg-slate-950 text-emerald-400 font-mono text-[11px] rounded-lg overflow-x-auto whitespace-pre-wrap leading-relaxed max-h-[35vh]">
+                        {JSON.stringify(agentDetailData.agent, null, 2)}
+                      </pre>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

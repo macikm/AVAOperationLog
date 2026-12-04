@@ -287,6 +287,16 @@ export class ApiClient {
     );
   }
 
+  static async getDataAgentByCode(env: string, token: string, tenantId: string, code: string, clientId?: string) {
+    const query = new URLSearchParams({ env, code });
+    if (clientId) query.append("client_id", clientId);
+    return this.fetchWithAuthRetry(
+      `/api/data-agents/by-code?${query.toString()}`,
+      { token, tenantId },
+      "Vyhledání detailu Data Agenta selhalo"
+    );
+  }
+
   static async getAgentConsumers(env: string, token: string, tenantId: string) {
     return this.fetchWithAuthRetry(
       `/api/data-agents/consumers?env=${encodeURIComponent(env)}`,
