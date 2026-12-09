@@ -424,11 +424,13 @@ export class ApiClient {
     tenantId: string,
     resultId: string,
     targetTenantId?: string,
-    ownerOrgCode?: string
+    ownerOrgCode?: string,
+    groupCode?: string
   ) {
     const query = new URLSearchParams({ env, result_id: resultId });
     if (targetTenantId) query.append("tenant_id", targetTenantId);
     if (ownerOrgCode) query.append("owner_org_code", ownerOrgCode);
+    if (groupCode) query.append("group_code", groupCode);
     return this.fetchWithAuthRetry(
       `/api/smartcheck/details?${query.toString()}`,
       { token, tenantId },

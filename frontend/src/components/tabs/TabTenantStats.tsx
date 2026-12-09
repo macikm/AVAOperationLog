@@ -148,6 +148,7 @@ export const TabTenantStats: React.FC = () => {
     tenantId: string;
     tenantName?: string;
     appCode?: string;
+    groupCode?: string;
     data: any | null;
     htmlReport: string | null;
     impersonationLog?: string | null;
@@ -309,6 +310,7 @@ export const TabTenantStats: React.FC = () => {
       tenantId: targetTenantId,
       tenantName,
       appCode,
+      groupCode,
       data: null,
       htmlReport: null,
       impersonationLog: null,
@@ -317,14 +319,15 @@ export const TabTenantStats: React.FC = () => {
     setModalTab("tests");
 
     try {
-      // 1. Fetch structured details (with automatic child impersonation in server.py)
+      // 1. Fetch structured details (with automatic child impersonation & optional groupCode filter in server.py)
       const detailsPromise = ApiClient.getSmartCheckDetails(
         activeEnv,
         activeToken!,
         activeTenantId,
         resultId,
         targetTenantId,
-        ownerOrgCode
+        ownerOrgCode,
+        groupCode
       );
 
       // 2. Fetch HTML adhoc report (with impersonation)
@@ -705,24 +708,6 @@ export const TabTenantStats: React.FC = () => {
                 {Array.isArray(selectedTenant.applications) ? selectedTenant.applications.length : 0} aplikací
               </Badge>
             </div>
-            {selectedTenant.smartCheckResultId && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs gap-1 border-teal-400 text-teal-700 dark:text-teal-300 hover:bg-teal-50"
-                onClick={() =>
-                  openSmartCheck(
-                    selectedTenant.smartCheckResultId,
-                    selectedTenant.tenantId,
-                    selectedTenant.tenantName,
-                    selectedTenant.ownerOrgCode
-                  )
-                }
-              >
-                <FileText className="w-3 h-3 text-teal-600" />
-                <span>Zobrazit celkový SmartCheck report tenanta</span>
-              </Button>
-            )}
           </div>
 
           <div className="overflow-x-auto">
@@ -833,7 +818,9 @@ export const TabTenantStats: React.FC = () => {
                   <div>
                     <div className="flex items-center gap-2">
                       <DialogTitle className="text-base font-bold text-slate-900 dark:text-slate-100">
-                        SmartCheck Report
+                        {smartCheckModal.groupCode || smartCheckModal.appCode
+                          ? "SmartCheck Report aplikace"
+                          : "SmartCheck Report tenanta"}
                       </DialogTitle>
                       {smartCheckModal.data?.status && (
                         smartCheckModal.data.status === "Healthy" ? (
@@ -845,10 +832,11 @@ export const TabTenantStats: React.FC = () => {
                         )
                       )}
                     </div>
-                    <DialogDescription className="text-xs text-slate-500 font-mono mt-0.5">
+                    <DialogDescription className="text-xs text-slate-500 font-mono mt-0.5 break-all">
                       Result ID: {smartCheckModal.resultId}
                       {smartCheckModal.tenantName ? ` | Tenant: ${smartCheckModal.tenantName}` : ""}
                       {smartCheckModal.appCode ? ` | Aplikace: ${smartCheckModal.appCode}` : ""}
+                      {smartCheckModal.groupCode ? ` | Group: ${smartCheckModal.groupCode}` : ""}
                     </DialogDescription>
                   </div>
                 </div>

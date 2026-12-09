@@ -1052,6 +1052,7 @@ def get_smartcheck_details(
     result_id: str,
     tenant_id: Optional[str] = None,
     owner_org_code: Optional[str] = None,
+    group_code: Optional[str] = None,
     env: str = "Produkce",
     authorization: Optional[str] = Header(None),
     x_tenant: Optional[str] = Header(None),
@@ -1128,6 +1129,7 @@ def get_smartcheck_details(
             token=effective_token,
             tenant_id=target_tenant_id,
             result_id=result_id,
+            group_code=group_code,
         )
         report_text = content.decode("utf-8", errors="replace") if isinstance(content, bytes) else str(content)
     except Exception as e_rep:
@@ -1136,6 +1138,31 @@ def get_smartcheck_details(
         logger.info(f"fetch_smartcheck_report returned: {e_rep}")
 
     if details and isinstance(details, dict):
+        # Pokud je zadán group_code konkrétní aplikace, vyfiltrujeme childResults jen na tuto aplikaci
+        if group_code and group_code.strip():
+            gc_clean = group_code.strip().lower()
+            gc_uuid_part = gc_clean.split("|", 1)[1].strip() if "|" in gc_clean else ""
+            raw_children = details.get("childResults") or []
+            filtered_children = []
+            for sub in raw_children:
+                sub_code = str(sub.get("code") or "").strip().lower()
+                if (
+                    sub_code == gc_clean
+                    or (gc_uuid_part and len(gc_uuid_part) >= 8 and gc_uuid_part in sub_code)
+                    or (len(gc_clean) >= 8 and (gc_clean in sub_code or sub_code in gc_clean))
+                ):
+                    filtered_children.append(sub)
+            if filtered_children:
+                details = dict(details)
+                details["childResults"] = filtered_children
+                statuses = [str(c.get("status") or "") for c in filtered_children]
+                if any(s == "Unhealthy" for s in statuses):
+                    details["status"] = "Unhealthy"
+                elif any(s == "Degraded" for s in statuses):
+                    details["status"] = "Degraded"
+                elif statuses:
+                    details["status"] = statuses[0]
+
         # Obohatíme existující childResults o textové nálezy z reportu
         if report_text:
             try:
