@@ -26,6 +26,7 @@ import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
 import { Card } from "../ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../ui/dialog";
+import { SortableTh, useTableSort, toTimestamp } from "../ui/sortable-th";
 
 // Pomocné funkce pro parsování nálezů (chyb a varování) z textového/HTML protokolu SmartChecku
 function parseSmartCheckReport(reportInput: string): Record<string, string[]> {
@@ -270,6 +271,47 @@ export const TabTenantStats: React.FC = () => {
       );
     });
   }, [tenantsData, search, statusFilter]);
+
+  // Sorting for Master (Tenants) and Detail (Applications of selected tenant) tables
+  const tenantSortAccessors = useMemo(
+    () => ({
+      tenantName: (item: any) => item.tenantName || item.tenantId || "",
+      tenantId: (item: any) => item.tenantId || "",
+      org: (item: any) => item.ownerOrgCode || item.ownerOrgName || "",
+      appCount: (item: any) => (Array.isArray(item.applications) ? item.applications.length : item.appCount || 0),
+      status: (item: any) => item.smartCheckStatus || "",
+      lastTest: (item: any) => toTimestamp(item.smartCheckCreatedOn),
+    }),
+    []
+  );
+
+  const {
+    sortedItems: sortedTenants,
+    sortConfig: tenantSortConfig,
+    requestSort: requestTenantSort,
+  } = useTableSort(filteredTenants, tenantSortAccessors);
+
+  const selectedAppsList = useMemo(
+    () => (Array.isArray(selectedTenant?.applications) ? selectedTenant.applications : []),
+    [selectedTenant]
+  );
+
+  const appSortAccessors = useMemo(
+    () => ({
+      applicationCode: (app: any) => app.applicationCode || "",
+      applicationName: (app: any) => app.applicationName || app.applicationCode || "",
+      status: (app: any) => app.smartCheckStatus || "",
+      groupCode: (app: any) => app.smartCheckGroupCode || "",
+      applicationId: (app: any) => app.applicationId || app.id || "",
+    }),
+    []
+  );
+
+  const {
+    sortedItems: sortedSelectedApps,
+    sortConfig: appSortConfig,
+    requestSort: requestAppSort,
+  } = useTableSort(selectedAppsList, appSortAccessors);
 
   // KPIs
   const stats = useMemo(() => {
@@ -582,24 +624,24 @@ export const TabTenantStats: React.FC = () => {
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold z-10">
               <tr>
-                <th className="py-2 px-3">Tenant</th>
-                <th className="py-2 px-3">Tenant ID</th>
-                <th className="py-2 px-3">Organizace</th>
-                <th className="py-2 px-3 text-center">Aplikací</th>
-                <th className="py-2 px-3">SmartCheck Stav</th>
-                <th className="py-2 px-3">Poslední test</th>
+                <SortableTh sortKey="tenantName" sortConfig={tenantSortConfig} onSort={requestTenantSort} className="py-2 px-3">Tenant</SortableTh>
+                <SortableTh sortKey="tenantId" sortConfig={tenantSortConfig} onSort={requestTenantSort} className="py-2 px-3">Tenant ID</SortableTh>
+                <SortableTh sortKey="org" sortConfig={tenantSortConfig} onSort={requestTenantSort} className="py-2 px-3">Organizace</SortableTh>
+                <SortableTh sortKey="appCount" sortConfig={tenantSortConfig} onSort={requestTenantSort} align="center" className="py-2 px-3">Aplikací</SortableTh>
+                <SortableTh sortKey="status" sortConfig={tenantSortConfig} onSort={requestTenantSort} className="py-2 px-3">SmartCheck Stav</SortableTh>
+                <SortableTh sortKey="lastTest" sortConfig={tenantSortConfig} onSort={requestTenantSort} className="py-2 px-3">Poslední test</SortableTh>
                 <th className="py-2 px-3 text-right">SmartCheck</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filteredTenants.length === 0 ? (
+              {sortedTenants.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-slate-400">
                     {loading ? "Načítám statistiku tenantů..." : "Žádní tenanti nenalezeni."}
                   </td>
                 </tr>
               ) : (
-                filteredTenants.map((item: any, idx: number) => {
+                sortedTenants.map((item: any, idx: number) => {
                   const isSelected = selectedTenant?.tenantId === item.tenantId;
                   const scStatus = item.smartCheckStatus || "Neuvedeno";
                   const resultId = item.smartCheckResultId;
@@ -714,23 +756,23 @@ export const TabTenantStats: React.FC = () => {
             <table className="w-full text-left border-collapse text-xs">
               <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold">
                 <tr>
-                  <th className="py-2.5 px-3">Kód aplikace (applicationCode)</th>
-                  <th className="py-2.5 px-3">Název aplikace</th>
-                  <th className="py-2.5 px-3">SmartCheck Status</th>
-                  <th className="py-2.5 px-3">Group Code</th>
-                  <th className="py-2.5 px-3">ID aplikace</th>
+                  <SortableTh sortKey="applicationCode" sortConfig={appSortConfig} onSort={requestAppSort} className="py-2.5 px-3">Kód aplikace (applicationCode)</SortableTh>
+                  <SortableTh sortKey="applicationName" sortConfig={appSortConfig} onSort={requestAppSort} className="py-2.5 px-3">Název aplikace</SortableTh>
+                  <SortableTh sortKey="status" sortConfig={appSortConfig} onSort={requestAppSort} className="py-2.5 px-3">SmartCheck Status</SortableTh>
+                  <SortableTh sortKey="groupCode" sortConfig={appSortConfig} onSort={requestAppSort} className="py-2.5 px-3">Group Code</SortableTh>
+                  <SortableTh sortKey="applicationId" sortConfig={appSortConfig} onSort={requestAppSort} className="py-2.5 px-3">ID aplikace</SortableTh>
                   <th className="py-2.5 px-3 text-right">Diagnostika</th>
                 </tr>
               </thead>
               <tbody key={selectedTenant.tenantId || "tenant-apps"} className="divide-y divide-slate-100 dark:divide-slate-800">
-                {!Array.isArray(selectedTenant.applications) || selectedTenant.applications.length === 0 ? (
+                {sortedSelectedApps.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-slate-400">
                       Tento tenant nemá evidovány žádné přidružené aplikace.
                     </td>
                   </tr>
                 ) : (
-                  selectedTenant.applications.map((app: any, idx: number) => {
+                  sortedSelectedApps.map((app: any, idx: number) => {
                     const appScStatus = app.smartCheckStatus || "Neuvedeno";
                     const appResultId = app.smartCheckResultId || selectedTenant.smartCheckResultId;
                     const rowKey = `${selectedTenant.tenantId || "t"}-${app.smartCheckGroupCode || app.applicationId || app.applicationCode || "app"}-${idx}`;

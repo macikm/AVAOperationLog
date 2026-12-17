@@ -16,6 +16,7 @@ import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
 import { Card } from "../ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../ui/dialog";
+import { SortableTh, useTableSort } from "../ui/sortable-th";
 import { formatDateTime } from "../../lib/utils";
 
 interface ParsedCustomProperty {
@@ -131,6 +132,23 @@ export const TabDataAgents: React.FC = () => {
     });
   }, [agents, search]);
 
+  const agentSortAccessors = useMemo(
+    () => ({
+      code: (a: any) => a.code || a.id || "",
+      customCode: (a: any) => a.customCode || "",
+      id: (a: any) => a.id || "",
+      providerCodes: (a: any) => (Array.isArray(a.providerCodes) ? a.providerCodes.join(", ") : String(a.providerCodes || "")),
+      status: (a: any) => (a.isDeleted || a.deleted ? "Smazáno" : "Aktivní"),
+    }),
+    []
+  );
+
+  const {
+    sortedItems: sortedAgents,
+    sortConfig: agentSortConfig,
+    requestSort: requestAgentSort,
+  } = useTableSort(filteredAgents, agentSortAccessors);
+
   return (
     <div className="space-y-4">
       {/* SEZNAM DATA AGENTŮ */}
@@ -172,23 +190,23 @@ export const TabDataAgents: React.FC = () => {
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 text-slate-500 font-semibold">
-                <th className="py-2.5 px-3">Kód Agenta (Code)</th>
-                <th className="py-2.5 px-3">Custom Code</th>
-                <th className="py-2.5 px-3">Agent ID</th>
-                <th className="py-2.5 px-3">Provider Codes</th>
-                <th className="py-2.5 px-3">Stav</th>
+                <SortableTh sortKey="code" sortConfig={agentSortConfig} onSort={requestAgentSort} className="py-2.5 px-3">Kód Agenta (Code)</SortableTh>
+                <SortableTh sortKey="customCode" sortConfig={agentSortConfig} onSort={requestAgentSort} className="py-2.5 px-3">Custom Code</SortableTh>
+                <SortableTh sortKey="id" sortConfig={agentSortConfig} onSort={requestAgentSort} className="py-2.5 px-3">Agent ID</SortableTh>
+                <SortableTh sortKey="providerCodes" sortConfig={agentSortConfig} onSort={requestAgentSort} className="py-2.5 px-3">Provider Codes</SortableTh>
+                <SortableTh sortKey="status" sortConfig={agentSortConfig} onSort={requestAgentSort} className="py-2.5 px-3">Stav</SortableTh>
                 <th className="py-2.5 px-3 text-right">Detail</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filteredAgents.length === 0 ? (
+              {sortedAgents.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-slate-400">
                     {loading ? "Načítám Data Agenty..." : "Žádní Data Agenti nenalezeni."}
                   </td>
                 </tr>
               ) : (
-                filteredAgents.map((ag) => {
+                sortedAgents.map((ag) => {
                   const isDeleted = ag.isDeleted || ag.deleted;
                   const providers = Array.isArray(ag.providerCodes)
                     ? ag.providerCodes.join(", ")

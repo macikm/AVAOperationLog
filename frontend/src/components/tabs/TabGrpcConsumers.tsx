@@ -29,6 +29,7 @@ import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
 import { Card } from "../ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../ui/dialog";
+import { SortableTh, useTableSort } from "../ui/sortable-th";
 import { formatDateTime } from "../../lib/utils";
 
 type ConnectionStatus = "connected" | "disconnected" | "unverified";
@@ -367,6 +368,43 @@ export const TabGrpcConsumers: React.FC = () => {
     });
   }, [consumers, getConsumerStatus, allStatuses, search, statusFilter, queueFilter, queueSort]);
 
+  const consumerSortAccessors = useMemo(
+    () => ({
+      status: (c: any) => {
+        const s = getConsumerStatus(c);
+        return s === "connected" ? "Připojen" : s === "disconnected" ? "Odpojen" : "Neověřeno";
+      },
+      queue: (c: any) => {
+        const liveStat = allStatuses[c.code || ""] || allStatuses[c.id || ""] || c;
+        const qm = extractQueueMetrics(liveStat);
+        if (!qm.hasMetrics) return null;
+        if (queueFilter === "ready") return qm.ready ?? 0;
+        if (queueFilter === "unacked") return qm.unacked ?? 0;
+        if (queueFilter === "unprocessable") return qm.unprocessable ?? 0;
+        return (qm.ready ?? 0) + (qm.unacked ?? 0) + (qm.unprocessable ?? 0);
+      },
+      code: (c: any) => c.code || "",
+      id: (c: any) => c.id || "",
+      clientId: (c: any) => c.clientId || "",
+    }),
+    [getConsumerStatus, allStatuses, queueFilter]
+  );
+
+  const {
+    sortedItems: sortedConsumers,
+    sortConfig: consumerSortConfig,
+    requestSort: requestConsumerSort,
+    setSortConfig: setConsumerSortConfig,
+  } = useTableSort(filteredConsumers, consumerSortAccessors);
+
+  // Sync manual "Seřadit podle fronty" button with table sort
+  const handleConsumerHeaderSort = (key: "status" | "queue" | "code" | "id" | "clientId") => {
+    if (key !== "queue" && queueSort !== "none") {
+      setQueueSort("none");
+    }
+    requestConsumerSort(key);
+  };
+
   // KPIs
   const stats = useMemo(() => {
     let connected = 0;
@@ -425,6 +463,7 @@ export const TabGrpcConsumers: React.FC = () => {
   const isFiltered = filteredConsumers.length < consumers.length;
 
   const toggleQueueSort = () => {
+    setConsumerSortConfig({ key: null, direction: "asc" });
     setQueueSort((prev) => (prev === "none" ? "desc" : prev === "desc" ? "asc" : "none"));
   };
 
@@ -845,39 +884,23 @@ export const TabGrpcConsumers: React.FC = () => {
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-800 shadow-sm border-b border-slate-200 dark:border-slate-700">
               <tr className="text-slate-600 dark:text-slate-300 font-semibold">
-                <th className="py-2.5 px-3 w-36">Stav konektivity</th>
-                <th className="py-2.5 px-3 min-w-[170px]">
-                  <button
-                    type="button"
-                    onClick={toggleQueueSort}
-                    className="inline-flex items-center gap-1 hover:text-teal-700 dark:hover:text-teal-300 transition-colors"
-                    title="Kliknutím seřadíte podle počtu zpráv ve frontě"
-                  >
-                    <span>Fronta zpráv (MSGGW)</span>
-                    {queueSort === "desc" ? (
-                      <ArrowDown className="w-3.5 h-3.5 text-amber-600" />
-                    ) : queueSort === "asc" ? (
-                      <ArrowUp className="w-3.5 h-3.5 text-teal-600" />
-                    ) : (
-                      <ArrowUpDown className="w-3 h-3 text-slate-400" />
-                    )}
-                  </button>
-                </th>
-                <th className="py-2.5 px-3">Kód Consumera (code)</th>
-                <th className="py-2.5 px-3">Consumer ID</th>
-                <th className="py-2.5 px-3">Client ID</th>
+                <SortableTh sortKey="status" sortConfig={consumerSortConfig} onSort={handleConsumerHeaderSort} className="py-2.5 px-3 w-36">Stav konektivity</SortableTh>
+                <SortableTh sortKey="queue" sortConfig={consumerSortConfig} onSort={handleConsumerHeaderSort} className="py-2.5 px-3 min-w-[170px]">Fronta zpráv (MSGGW)</SortableTh>
+                <SortableTh sortKey="code" sortConfig={consumerSortConfig} onSort={handleConsumerHeaderSort} className="py-2.5 px-3">Kód Consumera (code)</SortableTh>
+                <SortableTh sortKey="id" sortConfig={consumerSortConfig} onSort={handleConsumerHeaderSort} className="py-2.5 px-3">Consumer ID</SortableTh>
+                <SortableTh sortKey="clientId" sortConfig={consumerSortConfig} onSort={handleConsumerHeaderSort} className="py-2.5 px-3">Client ID</SortableTh>
                 <th className="py-2.5 px-3 text-right">Akce</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filteredConsumers.length === 0 ? (
+              {sortedConsumers.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-slate-400">
                     {loading ? "Načítám gRPC consumery..." : "Nebyly nalezeny žádné záznamy odpovídající zadaným filtrům."}
                   </td>
                 </tr>
               ) : (
-                filteredConsumers.map((c: any, idx: number) => {
+                sortedConsumers.map((c: any, idx: number) => {
                   const status = getConsumerStatus(c);
                   const code = c.code || c.id || `grpc-${idx}`;
                   const liveStat = allStatuses[c.code || ""] || allStatuses[c.id || ""] || c;

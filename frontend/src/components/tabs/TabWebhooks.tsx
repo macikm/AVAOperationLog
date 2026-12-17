@@ -29,6 +29,7 @@ import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
 import { Card } from "../ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../ui/dialog";
+import { SortableTh, useTableSort } from "../ui/sortable-th";
 
 export const TabWebhooks: React.FC = () => {
   const { activeEnv, activeToken, activeTenantId, isLoggedIn } = useAuth();
@@ -212,6 +213,39 @@ export const TabWebhooks: React.FC = () => {
       return code.includes(q) || id.includes(q) || url.includes(q) || matchMsgTypes;
     });
   }, [webhooks, search]);
+
+  const webhookSortAccessors = useMemo(
+    () => ({
+      status: (w: any) => {
+        const key = w.code || w.id;
+        const stat = statuses[key] || statuses[w.id] || {};
+        if (stat.connected || stat.status === "Healthy") return "Healthy";
+        if (stat.status === "Degraded" || stat.status === "Unhealthy") return stat.status;
+        return "Neověřeno";
+      },
+      code: (w: any) => w.code || "",
+      id: (w: any) => w.id || "",
+      webhookUrl: (w: any) => w.webhookUrl || "",
+      modelsCount: (w: any) => extractWebhookModels(w).length,
+      ready: (w: any) => {
+        const key = w.code || w.id;
+        const stat = statuses[key] || statuses[w.id] || {};
+        return typeof stat.readyMessages === "number" ? stat.readyMessages : null;
+      },
+      unacked: (w: any) => {
+        const key = w.code || w.id;
+        const stat = statuses[key] || statuses[w.id] || {};
+        return typeof stat.unacknowledgedMessages === "number" ? stat.unacknowledgedMessages : null;
+      },
+    }),
+    [statuses]
+  );
+
+  const {
+    sortedItems: sortedWebhooks,
+    sortConfig: webhookSortConfig,
+    requestSort: requestWebhookSort,
+  } = useTableSort(filteredWebhooks, webhookSortAccessors);
 
   // KPI Calculations
   const kpiStats = useMemo(() => {
@@ -404,25 +438,25 @@ export const TabWebhooks: React.FC = () => {
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 z-10 border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold">
               <tr>
-                <th className="py-2.5 px-3 w-28">Stav</th>
-                <th className="py-2.5 px-3">Kód consumera (code)</th>
-                <th className="py-2.5 px-3">ID consumera (id)</th>
-                <th className="py-2.5 px-3">Cílová Webhook URL</th>
-                <th className="py-2.5 px-3 text-center">Odebírané modely</th>
-                <th className="py-2.5 px-3 text-center">Ve frontě (Ready)</th>
-                <th className="py-2.5 px-3 text-center">Neakceptováno (Unacked)</th>
+                <SortableTh sortKey="status" sortConfig={webhookSortConfig} onSort={requestWebhookSort} className="py-2.5 px-3 w-28">Stav</SortableTh>
+                <SortableTh sortKey="code" sortConfig={webhookSortConfig} onSort={requestWebhookSort} className="py-2.5 px-3">Kód consumera (code)</SortableTh>
+                <SortableTh sortKey="id" sortConfig={webhookSortConfig} onSort={requestWebhookSort} className="py-2.5 px-3">ID consumera (id)</SortableTh>
+                <SortableTh sortKey="webhookUrl" sortConfig={webhookSortConfig} onSort={requestWebhookSort} className="py-2.5 px-3">Cílová Webhook URL</SortableTh>
+                <SortableTh sortKey="modelsCount" sortConfig={webhookSortConfig} onSort={requestWebhookSort} align="center" className="py-2.5 px-3">Odebírané modely</SortableTh>
+                <SortableTh sortKey="ready" sortConfig={webhookSortConfig} onSort={requestWebhookSort} align="center" className="py-2.5 px-3">Ve frontě (Ready)</SortableTh>
+                <SortableTh sortKey="unacked" sortConfig={webhookSortConfig} onSort={requestWebhookSort} align="center" className="py-2.5 px-3">Neakceptováno (Unacked)</SortableTh>
                 <th className="py-2.5 px-3 text-right">Výběr</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filteredWebhooks.length === 0 ? (
+              {sortedWebhooks.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-slate-400">
                     {loading ? "Zjišťuji webhook consumery z Message Gateway..." : "Nebyly nalezeny žádné webhooky."}
                   </td>
                 </tr>
               ) : (
-                filteredWebhooks.map((w) => {
+                sortedWebhooks.map((w) => {
                   const key = w.code || w.id;
                   const stat = statuses[key] || statuses[w.id] || {};
                   const isHealthy = Boolean(stat.connected || stat.status === "Healthy");

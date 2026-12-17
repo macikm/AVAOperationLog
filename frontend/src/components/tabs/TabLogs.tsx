@@ -29,6 +29,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
+import { SortableTh, useTableSort, toTimestamp } from "../ui/sortable-th";
 import { formatDateTime, formatDuration } from "../../lib/utils";
 
 interface TabLogsProps {
@@ -413,6 +414,50 @@ export const TabLogs: React.FC<TabLogsProps> = ({
     });
   }, [selectedOpId, rawLogs, fetchedDetailsMap, detailSeverityFilter, detailSearch]);
 
+  // Sorting for Zone 1 (Distinct Operations) and Zone 2 (Operation Events)
+  const opSortAccessors = useMemo(
+    () => ({
+      status: (op: DistinctOperation) => op.status,
+      operationId: (op: DistinctOperation) => op.operationId,
+      firstSeen: (op: DistinctOperation) => toTimestamp(op.firstSeen),
+      lastSeen: (op: DistinctOperation) => toTimestamp(op.lastSeen),
+      count: (op: DistinctOperation) => op.count,
+      agentSource: (op: DistinctOperation) => op.agentCode || op.sourceName || op.agentId || "",
+    }),
+    []
+  );
+
+  const {
+    sortedItems: sortedOperations,
+    sortConfig: opSortConfig,
+    requestSort: requestOpSort,
+  } = useTableSort(distinctOperations, opSortAccessors);
+
+  const eventSortAccessors = useMemo(
+    () => ({
+      severity: (ev: any) => ev.severity || ev.severityLevel || "Info",
+      createdOn: (ev: any) => toTimestamp(ev.createdOn),
+      operationType: (ev: any) => ev.operationType || "",
+      activityType: (ev: any) => ev.activityType || "",
+      message: (ev: any) => ev.message || "",
+      details: (ev: any) => formatDetailsText(ev.details),
+      source: (ev: any) => ev.source || "",
+      sourceId: (ev: any) => ev.sourceId || "",
+      sourceName: (ev: any) => ev.sourceName || (ev.sourceId && sourcesMap[String(ev.sourceId).trim()]?.name) || "",
+      agentId: (ev: any) => ev.agentId || "",
+      agentCode: (ev: any) =>
+        ev.agentCode || (ev.agentId && (agentsMap[String(ev.agentId).trim()]?.code || agentsMap[String(ev.agentId).trim()]?.customCode)) || "",
+      scopeId: (ev: any) => ev.scopeId || "",
+    }),
+    [sourcesMap, agentsMap]
+  );
+
+  const {
+    sortedItems: sortedOperationEvents,
+    sortConfig: eventSortConfig,
+    requestSort: requestEventSort,
+  } = useTableSort(operationEvents, eventSortAccessors);
+
   // Auto-select first event when operation events change
   useEffect(() => {
     if (operationEvents.length > 0) {
@@ -693,23 +738,23 @@ export const TabLogs: React.FC<TabLogsProps> = ({
           <table className="w-full text-left text-xs border-collapse min-w-[900px]">
             <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800/90 backdrop-blur z-10 border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold">
               <tr>
-                <th className="py-2 px-3 w-28">Stav</th>
-                <th className="py-2 px-3">Operation ID</th>
-                <th className="py-2 px-3">První výskyt (Zahájeno)</th>
-                <th className="py-2 px-3">Poslední záznam</th>
-                <th className="py-2 px-3 text-center">Počet událostí</th>
-                <th className="py-2 px-3">Agent / Zdroj</th>
+                <SortableTh sortKey="status" sortConfig={opSortConfig} onSort={requestOpSort} className="py-2 px-3 w-28">Stav</SortableTh>
+                <SortableTh sortKey="operationId" sortConfig={opSortConfig} onSort={requestOpSort} className="py-2 px-3">Operation ID</SortableTh>
+                <SortableTh sortKey="firstSeen" sortConfig={opSortConfig} onSort={requestOpSort} className="py-2 px-3">První výskyt (Zahájeno)</SortableTh>
+                <SortableTh sortKey="lastSeen" sortConfig={opSortConfig} onSort={requestOpSort} className="py-2 px-3">Poslední záznam</SortableTh>
+                <SortableTh sortKey="count" sortConfig={opSortConfig} onSort={requestOpSort} align="center" className="py-2 px-3">Počet událostí</SortableTh>
+                <SortableTh sortKey="agentSource" sortConfig={opSortConfig} onSort={requestOpSort} className="py-2 px-3">Agent / Zdroj</SortableTh>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {distinctOperations.length === 0 ? (
+              {sortedOperations.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-slate-400">
                     {loading ? "Načítám data z API..." : "Žádné operační cykly pro zadané filtry."}
                   </td>
                 </tr>
               ) : (
-                distinctOperations.map((op) => {
+                sortedOperations.map((op) => {
                   const isSelected = selectedOpId === op.operationId;
                   let stBadge = <Badge variant="success">🟢 Info</Badge>;
                   if (op.status === "Error") stBadge = <Badge variant="error">🔴 Error</Badge>;
@@ -801,30 +846,30 @@ export const TabLogs: React.FC<TabLogsProps> = ({
             <table className="w-full text-left text-xs border-collapse min-w-[2150px]">
               <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 shadow-sm z-10 border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold">
                 <tr>
-                  <th className="py-2.5 px-3 w-24">Závažnost</th>
-                  <th className="py-2.5 px-3 min-w-[140px]">Čas (createdOn)</th>
-                  <th className="py-2.5 px-3 min-w-[120px]">Fáze (operationType)</th>
-                  <th className="py-2.5 px-3 min-w-[140px]">Aktivita (activityType)</th>
-                  <th className="py-2.5 px-3 min-w-[400px] max-w-2xl">Zpráva (message)</th>
-                  <th className="py-2.5 px-3 min-w-[400px] max-w-2xl">Detaily (details)</th>
-                  <th className="py-2.5 px-3 min-w-[90px]">Zdroj</th>
-                  <th className="py-2.5 px-3 min-w-[170px]">Source ID</th>
-                  <th className="py-2.5 px-3 min-w-[160px]">Název zdroje (sourceName)</th>
-                  <th className="py-2.5 px-3 min-w-[170px]">Agent ID</th>
-                  <th className="py-2.5 px-3 min-w-[150px]">Kód agenta (agentCode)</th>
-                  <th className="py-2.5 px-3 min-w-[130px]">Scope ID</th>
+                  <SortableTh sortKey="severity" sortConfig={eventSortConfig} onSort={requestEventSort} className="py-2.5 px-3 w-24">Závažnost</SortableTh>
+                  <SortableTh sortKey="createdOn" sortConfig={eventSortConfig} onSort={requestEventSort} className="py-2.5 px-3 min-w-[140px]">Čas (createdOn)</SortableTh>
+                  <SortableTh sortKey="operationType" sortConfig={eventSortConfig} onSort={requestEventSort} className="py-2.5 px-3 min-w-[120px]">Fáze (operationType)</SortableTh>
+                  <SortableTh sortKey="activityType" sortConfig={eventSortConfig} onSort={requestEventSort} className="py-2.5 px-3 min-w-[140px]">Aktivita (activityType)</SortableTh>
+                  <SortableTh sortKey="message" sortConfig={eventSortConfig} onSort={requestEventSort} className="py-2.5 px-3 min-w-[400px] max-w-2xl">Zpráva (message)</SortableTh>
+                  <SortableTh sortKey="details" sortConfig={eventSortConfig} onSort={requestEventSort} className="py-2.5 px-3 min-w-[400px] max-w-2xl">Detaily (details)</SortableTh>
+                  <SortableTh sortKey="source" sortConfig={eventSortConfig} onSort={requestEventSort} className="py-2.5 px-3 min-w-[90px]">Zdroj</SortableTh>
+                  <SortableTh sortKey="sourceId" sortConfig={eventSortConfig} onSort={requestEventSort} className="py-2.5 px-3 min-w-[170px]">Source ID</SortableTh>
+                  <SortableTh sortKey="sourceName" sortConfig={eventSortConfig} onSort={requestEventSort} className="py-2.5 px-3 min-w-[160px]">Název zdroje (sourceName)</SortableTh>
+                  <SortableTh sortKey="agentId" sortConfig={eventSortConfig} onSort={requestEventSort} className="py-2.5 px-3 min-w-[170px]">Agent ID</SortableTh>
+                  <SortableTh sortKey="agentCode" sortConfig={eventSortConfig} onSort={requestEventSort} className="py-2.5 px-3 min-w-[150px]">Kód agenta (agentCode)</SortableTh>
+                  <SortableTh sortKey="scopeId" sortConfig={eventSortConfig} onSort={requestEventSort} className="py-2.5 px-3 min-w-[130px]">Scope ID</SortableTh>
                   <th className="py-2.5 px-3 min-w-[130px]">JSON Data</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {operationEvents.length === 0 ? (
+                {sortedOperationEvents.length === 0 ? (
                   <tr>
                     <td colSpan={13} className="py-8 text-center text-slate-400">
                       Žádné události neodpovídají lokálnímu filtru.
                     </td>
                   </tr>
                 ) : (
-                  operationEvents.map((ev, idx) => {
+                  sortedOperationEvents.map((ev, idx) => {
                     const evId = ev.id || `${selectedOpId}-${idx}`;
                     const isSelected = selectedEventId === evId;
                     const sev = ev.severity || ev.severityLevel || "Info";

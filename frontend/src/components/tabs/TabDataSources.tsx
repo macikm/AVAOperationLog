@@ -26,6 +26,7 @@ import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
 import { Card } from "../ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../ui/dialog";
+import { SortableTh, useTableSort } from "../ui/sortable-th";
 import { formatDateTime } from "../../lib/utils";
 
 interface TabDataSourcesProps {
@@ -209,6 +210,24 @@ export const TabDataSources: React.FC<TabDataSourcesProps> = ({ initialSourceId 
         (s.agent && typeof s.agent === "object" && s.agent.code?.toLowerCase().includes(q))
     );
   }, [sources, search]);
+
+  const sourceSortAccessors = useMemo(
+    () => ({
+      enabled: (ds: any) => (ds.enabled !== false ? "Povoleno" : "Vypnuto"),
+      name: (ds: any) => ds.name || ds.id || "",
+      id: (ds: any) => ds.id || "",
+      applicationCode: (ds: any) => ds.applicationCode || "",
+      agent: (ds: any) => ds.agentCode || (ds.agent && typeof ds.agent === "object" ? ds.agent.code : "") || ds.agentId || "",
+      accessLevel: (ds: any) => ds.accessLevel || "",
+    }),
+    []
+  );
+
+  const {
+    sortedItems: sortedSources,
+    sortConfig: sourceSortConfig,
+    requestSort: requestSourceSort,
+  } = useTableSort(filteredSources, sourceSortAccessors);
 
   // Open detail modal with live info fetch
   const openDetailModal = async (ds: any) => {
@@ -414,24 +433,24 @@ export const TabDataSources: React.FC<TabDataSourcesProps> = ({ initialSourceId 
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 text-slate-500 font-semibold">
-                <th className="py-2.5 px-3">Stav</th>
-                <th className="py-2.5 px-3">Název (Name)</th>
-                <th className="py-2.5 px-3">Source ID</th>
-                <th className="py-2.5 px-3">Aplikace</th>
-                <th className="py-2.5 px-3">Agent</th>
-                <th className="py-2.5 px-3">Úroveň přístupu</th>
+                <SortableTh sortKey="enabled" sortConfig={sourceSortConfig} onSort={requestSourceSort} className="py-2.5 px-3">Stav</SortableTh>
+                <SortableTh sortKey="name" sortConfig={sourceSortConfig} onSort={requestSourceSort} className="py-2.5 px-3">Název (Name)</SortableTh>
+                <SortableTh sortKey="id" sortConfig={sourceSortConfig} onSort={requestSourceSort} className="py-2.5 px-3">Source ID</SortableTh>
+                <SortableTh sortKey="applicationCode" sortConfig={sourceSortConfig} onSort={requestSourceSort} className="py-2.5 px-3">Aplikace</SortableTh>
+                <SortableTh sortKey="agent" sortConfig={sourceSortConfig} onSort={requestSourceSort} className="py-2.5 px-3">Agent</SortableTh>
+                <SortableTh sortKey="accessLevel" sortConfig={sourceSortConfig} onSort={requestSourceSort} className="py-2.5 px-3">Úroveň přístupu</SortableTh>
                 <th className="py-2.5 px-3 text-right">Akce</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filteredSources.length === 0 ? (
+              {sortedSources.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-400">
                     {loading ? "Načítám Data Sources..." : "Nebyly nalezeny žádné zdroje."}
                   </td>
                 </tr>
               ) : (
-                filteredSources.map((ds) => {
+                sortedSources.map((ds) => {
                   const isEnabled = ds.enabled !== false;
                   const agentCode = ds.agentCode || (ds.agent && typeof ds.agent === "object" ? ds.agent.code : "") || ds.agentId || "-";
                   const isSelectedForTransform = selectedTransformSource?.id === ds.id;

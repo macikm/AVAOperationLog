@@ -27,6 +27,7 @@ import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
 import { Card } from "../ui/card";
 import { formatDateTime } from "../../lib/utils";
+import { SortableTh, useTableSort, toTimestamp } from "../ui/sortable-th";
 
 interface TabOutputQueueProps {
   initialFilters?: {
@@ -391,6 +392,26 @@ export const TabOutputQueue: React.FC<TabOutputQueueProps> = ({
     setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const outputSortAccessors = useMemo(
+    () => ({
+      status: (item: any) => (item.isDeleted || item.deleted ? "Smazáno" : item.changeType || "Platné"),
+      modifiedOn: (item: any) => toTimestamp(item.utcModifiedOn || item.modifiedOn || item.utcCreatedOn),
+      recordId: (item: any) =>
+        item.recordId || item.id || (typeof item.Id === "object" ? item.Id?.RecordId : item.Id) || "",
+      externalId: (item: any) => item.externalId || item.ExternalId || "",
+      modelId: (item: any) => item.modelId || modelId || "",
+      mandant: (item: any) => item.mandantCode || "",
+      resultId: (item: any) => item.resultId || item.batchId || "",
+    }),
+    [modelId]
+  );
+
+  const {
+    sortedItems: sortedOutputItems,
+    sortConfig: outputSortConfig,
+    requestSort: requestOutputSort,
+  } = useTableSort(items, outputSortAccessors);
+
   return (
     <div className="space-y-4">
       {/* 1. FILTERS TOOLBAR */}
@@ -515,25 +536,25 @@ export const TabOutputQueue: React.FC<TabOutputQueueProps> = ({
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 shadow-sm border-b border-slate-200 dark:border-slate-800">
               <tr className="text-slate-500 font-semibold">
-                <th className="py-2.5 px-3">Stav</th>
-                <th className="py-2.5 px-3">Změněno (Modified)</th>
-                <th className="py-2.5 px-3">Item / Record ID</th>
-                <th className="py-2.5 px-3">External ID</th>
-                <th className="py-2.5 px-3">Model ID</th>
-                <th className="py-2.5 px-3">Mandant</th>
-                <th className="py-2.5 px-3">Result ID</th>
+                <SortableTh sortKey="status" sortConfig={outputSortConfig} onSort={requestOutputSort} className="py-2.5 px-3">Stav</SortableTh>
+                <SortableTh sortKey="modifiedOn" sortConfig={outputSortConfig} onSort={requestOutputSort} className="py-2.5 px-3">Změněno (Modified)</SortableTh>
+                <SortableTh sortKey="recordId" sortConfig={outputSortConfig} onSort={requestOutputSort} className="py-2.5 px-3">Item / Record ID</SortableTh>
+                <SortableTh sortKey="externalId" sortConfig={outputSortConfig} onSort={requestOutputSort} className="py-2.5 px-3">External ID</SortableTh>
+                <SortableTh sortKey="modelId" sortConfig={outputSortConfig} onSort={requestOutputSort} className="py-2.5 px-3">Model ID</SortableTh>
+                <SortableTh sortKey="mandant" sortConfig={outputSortConfig} onSort={requestOutputSort} className="py-2.5 px-3">Mandant</SortableTh>
+                <SortableTh sortKey="resultId" sortConfig={outputSortConfig} onSort={requestOutputSort} className="py-2.5 px-3">Result ID</SortableTh>
                 <th className="py-2.5 px-3 text-right">Akce</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {items.length === 0 ? (
+              {sortedOutputItems.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-slate-400">
                     {loading ? "Načítám výstupní data..." : "Žádné položky nenalezeny pro zadané filtry."}
                   </td>
                 </tr>
               ) : (
-                items.map((item, idx) => {
+                sortedOutputItems.map((item, idx) => {
                   const itemId = item.id || item.recordId || (typeof item.Id === "object" ? item.Id?.RecordId : item.Id) || `row-${idx}`;
                   const isDeleted = item.isDeleted || item.deleted;
                   const isSelected = selectedItem && getItemKey(selectedItem) === getItemKey(item);

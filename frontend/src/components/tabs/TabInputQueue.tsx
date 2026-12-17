@@ -22,6 +22,7 @@ import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
 import { Card } from "../ui/card";
 import { formatDateTime } from "../../lib/utils";
+import { SortableTh, useTableSort, toTimestamp } from "../ui/sortable-th";
 
 interface TabInputQueueProps {
   initialFilters?: { operation_id?: string; source_id?: string; version?: string };
@@ -142,6 +143,25 @@ export const TabInputQueue: React.FC<TabInputQueueProps> = ({
       return true;
     });
   }, [items, operationId, statusFilter, clientId, agentId]);
+
+  const inputSortAccessors = useMemo(
+    () => ({
+      status: (item: any) => item.status || "Pending",
+      id: (item: any) => item.id || item.batchId || item.queueItemId || "",
+      sourceId: (item: any) => item.sourceId || "",
+      operationId: (item: any) => item.operationId || "",
+      agentClient: (item: any) => item.agentId || item.clientId || "",
+      createdOn: (item: any) => toTimestamp(item.createdOn || item.utcCreatedOn || item.timestamp),
+      itemsCount: (item: any) => (typeof item.itemsCount === "number" ? item.itemsCount : Array.isArray(item.items) ? item.items.length : null),
+    }),
+    []
+  );
+
+  const {
+    sortedItems: sortedInputItems,
+    sortConfig: inputSortConfig,
+    requestSort: requestInputSort,
+  } = useTableSort(filteredItems, inputSortAccessors);
 
   // Auto-select matching item when items or filters change
   useEffect(() => {
@@ -331,18 +351,18 @@ export const TabInputQueue: React.FC<TabInputQueueProps> = ({
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 shadow-sm border-b border-slate-200 dark:border-slate-800">
               <tr className="text-slate-500 font-semibold">
-                <th className="py-2.5 px-3">Stav</th>
-                <th className="py-2.5 px-3">ID Balíčku / Záznamu</th>
-                <th className="py-2.5 px-3">Source ID</th>
-                <th className="py-2.5 px-3">Operation ID</th>
-                <th className="py-2.5 px-3">Agent / Client ID</th>
-                <th className="py-2.5 px-3">Čas vytvoření</th>
-                <th className="py-2.5 px-3">Položky</th>
+                <SortableTh sortKey="status" sortConfig={inputSortConfig} onSort={requestInputSort} className="py-2.5 px-3">Stav</SortableTh>
+                <SortableTh sortKey="id" sortConfig={inputSortConfig} onSort={requestInputSort} className="py-2.5 px-3">ID Balíčku / Záznamu</SortableTh>
+                <SortableTh sortKey="sourceId" sortConfig={inputSortConfig} onSort={requestInputSort} className="py-2.5 px-3">Source ID</SortableTh>
+                <SortableTh sortKey="operationId" sortConfig={inputSortConfig} onSort={requestInputSort} className="py-2.5 px-3">Operation ID</SortableTh>
+                <SortableTh sortKey="agentClient" sortConfig={inputSortConfig} onSort={requestInputSort} className="py-2.5 px-3">Agent / Client ID</SortableTh>
+                <SortableTh sortKey="createdOn" sortConfig={inputSortConfig} onSort={requestInputSort} className="py-2.5 px-3">Čas vytvoření</SortableTh>
+                <SortableTh sortKey="itemsCount" sortConfig={inputSortConfig} onSort={requestInputSort} className="py-2.5 px-3">Položky</SortableTh>
                 <th className="py-2.5 px-3 text-right">Akce</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filteredItems.length === 0 ? (
+              {sortedInputItems.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-slate-400">
                     {loading
@@ -353,7 +373,7 @@ export const TabInputQueue: React.FC<TabInputQueueProps> = ({
                   </td>
                 </tr>
               ) : (
-                filteredItems.map((item, idx) => {
+                sortedInputItems.map((item, idx) => {
                   const status = item.status || "Pending";
                   let statusBadge = <Badge variant="neutral">{status}</Badge>;
                   if (status === "Success") {
