@@ -722,7 +722,7 @@ export const TabTenantStats: React.FC = () => {
                   <th className="py-2.5 px-3 text-right">Diagnostika</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody key={selectedTenant.tenantId || "tenant-apps"} className="divide-y divide-slate-100 dark:divide-slate-800">
                 {!Array.isArray(selectedTenant.applications) || selectedTenant.applications.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-slate-400">
@@ -733,9 +733,10 @@ export const TabTenantStats: React.FC = () => {
                   selectedTenant.applications.map((app: any, idx: number) => {
                     const appScStatus = app.smartCheckStatus || "Neuvedeno";
                     const appResultId = app.smartCheckResultId || selectedTenant.smartCheckResultId;
+                    const rowKey = `${selectedTenant.tenantId || "t"}-${app.smartCheckGroupCode || app.applicationId || app.applicationCode || "app"}-${idx}`;
 
                     return (
-                      <tr key={app.applicationCode || idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                      <tr key={rowKey} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
                         <td className="py-2.5 px-3 font-semibold font-mono text-teal-700 dark:text-teal-400">
                           {app.applicationCode || "-"}
                         </td>
