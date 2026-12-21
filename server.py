@@ -10,7 +10,15 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import api_client
-import config_manager
+
+ENVIRONMENTS = {
+    "Alpha": "alpha.avaplace.com",
+    "Beta": "beta.avaplace.com",
+    "Demo": "demo.avaplace.com",
+    "Dev": "dev.avaplace.com",
+    "Produkce": "avaplace.com",
+}
+DEFAULT_TENANT_ID = "ASOLEU"
 
 # Logging setup
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -29,7 +37,7 @@ app.add_middleware(
 
 
 def get_environment_urls(env_name: str) -> tuple[str, str]:
-    domain = config_manager.ENVIRONMENTS.get(env_name, config_manager.ENVIRONMENTS["Produkce"])
+    domain = ENVIRONMENTS.get(env_name, ENVIRONMENTS["Produkce"])
     idp_url = f"https://{domain}/api/asol/idp"
     api_url = f"https://{domain}/api/asol/ds/api/v1/OperatingLogs"
     return idp_url, api_url
@@ -89,9 +97,9 @@ def health_check():
 @app.get("/api/config/environments")
 def get_environments():
     return {
-        "environments": config_manager.ENVIRONMENTS,
+        "environments": ENVIRONMENTS,
         "default_env": "Produkce",
-        "default_tenant": config_manager.DEFAULT_CREDS["tenant_id"],
+        "default_tenant": DEFAULT_TENANT_ID,
     }
 
 
