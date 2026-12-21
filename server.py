@@ -98,36 +98,29 @@ def get_environments():
 # --- AUTHENTICATION & TOKENS ---
 class LoginRequest(BaseModel):
     environment: str = "Produkce"
-    auth_mode: str = "password"  # password | client_credentials | sso
-    username: Optional[str] = ""
-    password: Optional[str] = ""
+    username: str = ""
+    password: str = ""
     tenant_id: Optional[str] = "ASOLEU"
     client_id: Optional[str] = ""
-    client_secret: Optional[str] = ""
     scope: Optional[str] = ""
-    sso_token: Optional[str] = ""
 
 
 @app.post("/api/auth/login")
 def login(req: LoginRequest):
     idp_url, api_url = get_environment_urls(req.environment)
-    
+
+    if not req.username or not req.username.strip() or not req.password:
+        raise HTTPException(status_code=400, detail="Zadejte uživatelské jméno a heslo.")
+
     try:
-        if req.auth_mode == "sso":
-            token = (req.sso_token or "").replace("Bearer ", "").strip()
-            if not token:
-                raise HTTPException(status_code=400, detail="Zadejte platný Bearer JWT token.")
-        else:
-            token = api_client.fetch_token(
-                idp_base_url=idp_url,
-                client_id=req.client_id,
-                client_secret=req.client_secret,
-                tenant_id=req.tenant_id,
-                scope=req.scope,
-                auth_mode=req.auth_mode,
-                username=req.username,
-                password=req.password,
-            )
+        token = api_client.fetch_token(
+            idp_base_url=idp_url,
+            tenant_id=req.tenant_id,
+            username=req.username,
+            password=req.password,
+            scope=req.scope,
+            client_id=req.client_id,
+        )
 
         if not token:
             raise HTTPException(status_code=400, detail="IDP nevrátil žádný access_token.")

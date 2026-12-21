@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Key, Shield, Globe, Lock, User, Eye, EyeOff, LogOut, RefreshCw, AlertTriangle } from "lucide-react";
+import { Key, Globe, Lock, User, Eye, EyeOff, LogOut, RefreshCw, AlertTriangle } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { AuthCredentials, ApiClient } from "../lib/api";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./ui/dialog";
@@ -24,7 +24,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
     masterExpiration,
     impersonatedExpiration,
     canAutoRefresh,
-    authMode,
     isRefreshingToken,
     sessionExpired,
     refreshError,
@@ -46,9 +45,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [tenantId, setTenantId] = useState("ASOLEU");
   const [clientId, setClientId] = useState("");
-  const [clientSecret, setClientSecret] = useState("");
   const [scope, setScope] = useState("");
-  const [ssoToken, setSsoToken] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const [loading, setLoading] = useState(false);
@@ -70,10 +67,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
           setPassword(creds.password || "");
           setTenantId(creds.tenant_id || "ASOLEU");
           setClientId(creds.client_id || "");
-          setClientSecret(creds.client_secret || "");
           setScope(creds.scope || "");
-          // Only prefill SSO token if the saved auth_mode is actually "sso"
-          setSsoToken(creds.auth_mode === "sso" ? creds.sso_token || "" : "");
         } catch {}
       }
       setSelectedEnv(activeEnv);
@@ -83,18 +77,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setErrorMsg(null);
 
-    let auth_mode: "password" | "client_credentials" | "sso" = "client_credentials";
-    if (ssoToken.trim()) {
-      auth_mode = "sso";
-    } else if (username.trim() && password) {
-      auth_mode = "password";
-    } else if (clientId.trim() && clientSecret.trim()) {
-      auth_mode = "client_credentials";
+    if (!username.trim() || !password) {
+      setErrorMsg("Zadejte uživatelské jméno a heslo.");
+      return;
     }
 
+    setLoading(true);
     try {
       if (selectedEnv !== activeEnv) {
         setActiveEnv(selectedEnv);
@@ -102,14 +92,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
 
       await login({
         environment: selectedEnv,
-        auth_mode,
-        username,
+        username: username.trim(),
         password,
         tenant_id: tenantId || "ASOLEU",
         client_id: clientId,
-        client_secret: clientSecret,
         scope,
-        sso_token: ssoToken,
       });
 
       onOpenChange(false);
@@ -129,7 +116,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
             <DialogTitle>Autentikace & Nastavení prostředí</DialogTitle>
           </div>
           <DialogDescription>
-            Zvolte cílové prostředí Avaplace a zadejte přihlašovací údaje nebo existující Bearer Token.
+            Zvolte cílové prostředí Avaplace a zadejte přihlašovací údaje (uživatelské jméno a heslo).
           </DialogDescription>
         </DialogHeader>
 
@@ -159,7 +146,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
                 {canAutoRefresh ? (
                   <>
                     <Badge variant={sessionExpired || expiration?.is_expired ? "error" : "success"}>
-                      Auto-refresh aktivní ({authMode})
+                      Auto-refresh aktivní
                     </Badge>
                     <Button
                       type="button"
@@ -175,7 +162,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
                   </>
                 ) : (
                   <Badge variant={sessionExpired || expiration?.is_expired ? "error" : "warning"}>
-                    Bez auto-obnovy ({authMode})
+                    Bez auto-obnovy
                   </Badge>
                 )}
               </div>
@@ -267,38 +254,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
               onClick={() => setShowAdvanced(!showAdvanced)}
               className="text-[11px] font-semibold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1"
             >
-              <span>{showAdvanced ? "▼ Skrýt pokročilé parametry (Tenant ID, Client Secret)" : "▶ Upřesnit Tenant ID a klientské klíče (volitelné)"}</span>
+              <span>{showAdvanced ? "▼ Skrýt pokročilé parametry (Tenant ID, Client ID, Scope)" : "▶ Upřesnit Tenant ID a pokročilé parametry (volitelné)"}</span>
             </button>
 
             {showAdvanced && (
               <div className="mt-2 space-y-2 p-3 bg-slate-50 dark:bg-slate-900/60 rounded-lg border border-slate-200 dark:border-slate-800 text-xs">
-                <div className="space-y-1">
-                  <label className="font-semibold text-slate-600 dark:text-slate-300">Tenant ID (tid):</label>
-                  <Input
-                    type="text"
-                    value={tenantId}
-                    onChange={(e) => setTenantId(e.target.value)}
-                    placeholder="ASOLEU"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <label className="font-semibold text-slate-600 dark:text-slate-300">Tenant ID (tid):</label>
+                    <Input
+                      type="text"
+                      value={tenantId}
+                      onChange={(e) => setTenantId(e.target.value)}
+                      placeholder="ASOLEU"
+                    />
+                  </div>
                   <div className="space-y-1">
                     <label className="font-semibold text-slate-600 dark:text-slate-300">Client ID:</label>
                     <Input
                       type="text"
                       value={clientId}
                       onChange={(e) => setClientId(e.target.value)}
-                      placeholder="Výchozí klientský klíč"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-slate-600 dark:text-slate-300">Client Secret:</label>
-                    <Input
-                      type="password"
-                      value={clientSecret}
-                      onChange={(e) => setClientSecret(e.target.value)}
-                      placeholder="Client Secret"
+                      placeholder="plaza-pass (výchozí)"
                     />
                   </div>
                 </div>
@@ -314,29 +291,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onOpenChange }) => {
                 </div>
               </div>
             )}
-          </div>
-
-          {/* Divider */}
-          <div className="relative flex py-1 items-center">
-            <div className="flex-grow border-t border-slate-200 dark:border-slate-800"></div>
-            <span className="flex-shrink mx-3 text-[10px] uppercase font-bold tracking-wider text-slate-400">
-              nebo Přímý Bearer Token
-            </span>
-            <div className="flex-grow border-t border-slate-200 dark:border-slate-800"></div>
-          </div>
-
-          {/* SSO Token */}
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Existující Bearer Token (AccessToken):
-            </label>
-            <textarea
-              value={ssoToken}
-              onChange={(e) => setSsoToken(e.target.value)}
-              placeholder="eyJhbGciOi..."
-              rows={2}
-              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-xs font-mono text-slate-900 dark:text-slate-100 shadow-sm focus:outline-none focus:ring-1 focus:ring-teal-500"
-            />
           </div>
 
           <DialogFooter className="pt-2 gap-2 flex-col-reverse sm:flex-row">

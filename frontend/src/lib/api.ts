@@ -1,13 +1,10 @@
 export interface AuthCredentials {
   environment: string;
-  auth_mode: "password" | "client_credentials" | "sso";
-  username?: string;
-  password?: string;
+  username: string;
+  password: string;
   tenant_id?: string;
   client_id?: string;
-  client_secret?: string;
   scope?: string;
-  sso_token?: string;
 }
 
 export interface UserClaims {

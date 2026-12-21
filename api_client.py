@@ -7,11 +7,7 @@ import base64
 
 import os
 
-DEFAULT_APP_CLIENT_ID = os.getenv("AVA_PROD_CLIENT_ID", "ava-monitor")
-DEFAULT_APP_CLIENT_SECRET = os.getenv("AVA_PROD_CLIENT_SECRET", "")
-
-ALPHA_APP_CLIENT_ID = os.getenv("AVA_ALPHA_CLIENT_ID", "ASOLEU-AVAmonitor-AP-")
-ALPHA_APP_CLIENT_SECRET = os.getenv("AVA_ALPHA_CLIENT_SECRET", "")
+DEFAULT_PASSWORD_CLIENT_ID = "plaza-pass"
 
 DEFAULT_USER_AGENT = os.getenv(
     "AVA_USER_AGENT",
@@ -122,7 +118,8 @@ def parse_response_error(response, default_url=""):
         pass
     return response.text or f"HTTP {response.status_code}"
 
-def fetch_token(idp_base_url, client_id, client_secret, tenant_id, scope, auth_mode='client_credentials', username=None, password=None):
+def fetch_token(idp_base_url, tenant_id, username, password, scope="", client_id=None):
+    """Získá Bearer access_token z IDP pomocí OAuth 2.0 Password Grant (jméno a heslo)."""
     token_url = f"{idp_base_url.rstrip('/')}/connect/token"
     headers = {
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -130,48 +127,25 @@ def fetch_token(idp_base_url, client_id, client_secret, tenant_id, scope, auth_m
     }
     if tenant_id and str(tenant_id).strip():
         headers['X-Tenant'] = str(tenant_id).strip()
-    
-    is_password_flow = (auth_mode == 'password' or (username and str(username).strip()))
 
-    # Výchozí klientské klíče podle zvoleného režimu přihlášení
-    if is_password_flow:
-        # Pro přihlášení uživatelem a heslem se po vzoru BankApp Inspector používá 'plaza-pass'
-        default_cid = 'plaza-pass'
-        default_csec = ''
-    else:
-        if 'alpha.avaplace.com' in idp_base_url:
-            default_cid = ALPHA_APP_CLIENT_ID
-            default_csec = ALPHA_APP_CLIENT_SECRET
-        else:
-            default_cid = DEFAULT_APP_CLIENT_ID
-            default_csec = DEFAULT_APP_CLIENT_SECRET
+    if not username or not str(username).strip() or not password:
+        raise ValueError("Pro přihlášení je nutné zadat uživatelské jméno a heslo.")
 
-    cid = str(client_id).strip() if client_id and str(client_id).strip() else default_cid
-    csec = str(client_secret).strip() if client_secret and str(client_secret).strip() else default_csec
+    cid = str(client_id).strip() if client_id and str(client_id).strip() else DEFAULT_PASSWORD_CLIENT_ID
 
-    if is_password_flow:
-        payload = {
-            'grant_type': 'password',
-            'client_id': cid,
-            'username': str(username).strip(),
-            'password': str(password) if password else '',
-            'tid': tenant_id.strip() if tenant_id else ''
-        }
-        if csec:
-            payload['client_secret'] = csec
-    else:
-        payload = {
-            'grant_type': 'client_credentials',
-            'client_id': cid,
-            'client_secret': csec,
-            'tid': tenant_id.strip() if tenant_id else ''
-        }
-        
+    payload = {
+        'grant_type': 'password',
+        'client_id': cid,
+        'username': str(username).strip(),
+        'password': str(password),
+        'tid': tenant_id.strip() if tenant_id else ''
+    }
+
     if scope and str(scope).strip():
         payload['scope'] = str(scope).strip()
-        
+
     response = requests.post(token_url, data=payload, headers=headers, timeout=15)
-    
+
     if response.status_code != 200:
         try:
             err_data = response.json()

@@ -34,7 +34,6 @@ interface AuthContextType {
   isLoggedIn: boolean;
   isImpersonated: boolean;
   canAutoRefresh: boolean;
-  authMode: "password" | "client_credentials" | "sso" | "unknown";
   isRefreshingToken: boolean;
   sessionExpired: boolean;
   refreshError: string | null;
@@ -107,34 +106,22 @@ function computeExpiration(exp: number | null): ExpirationInfo | null {
   };
 }
 
-function getSavedAuthMode(): "password" | "client_credentials" | "sso" | "unknown" {
-  try {
-    const saved = localStorage.getItem("ava_creds");
-    if (!saved) return "unknown";
-    const creds: AuthCredentials = JSON.parse(saved);
-    if (creds.auth_mode === "password" || creds.auth_mode === "client_credentials" || creds.auth_mode === "sso") {
-      return creds.auth_mode;
-    }
-    return "unknown";
-  } catch {
-    return "unknown";
-  }
-}
-
 function getRefreshableCreds(expectedEnv: string): AuthCredentials | null {
   try {
     const saved = localStorage.getItem("ava_creds");
     if (!saved) return null;
     const creds: AuthCredentials = JSON.parse(saved);
-    if (!creds || creds.auth_mode === "sso") return null;
+    if (!creds) return null;
     if (creds.environment && creds.environment !== expectedEnv) return null;
-    if (creds.auth_mode === "password") {
-      return creds.username && creds.password
-        ? { ...creds, environment: expectedEnv, sso_token: "" }
-        : null;
-    }
-    if (creds.auth_mode === "client_credentials") {
-      return { ...creds, environment: expectedEnv, sso_token: "" };
+    if (creds.username && creds.password) {
+      return {
+        environment: expectedEnv,
+        username: creds.username,
+        password: creds.password,
+        tenant_id: creds.tenant_id || "ASOLEU",
+        client_id: creds.client_id || "",
+        scope: creds.scope || "",
+      };
     }
     return null;
   } catch {
@@ -197,10 +184,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const env = localStorage.getItem("ava_active_env") || "Produkce";
     return Boolean(getRefreshableCreds(env));
   });
-
-  const [authMode, setAuthMode] = useState<"password" | "client_credentials" | "sso" | "unknown">(() =>
-    getSavedAuthMode()
-  );
 
   const [masterExpiration, setMasterExpiration] = useState<ExpirationInfo | null>(() => {
     const exp = getTokenExp(localStorage.getItem("ava_master_token"));
@@ -332,7 +315,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           if (force || isMasterAlreadyExpired) {
             setSessionExpired(true);
             setRefreshError(
-              "Přihlášení přímým Bearer (SSO) tokenem nelze automaticky obnovit. Vložte prosím nový token v Nastavení."
+              "Chybí uložené přihlašovací údaje (jméno a heslo). Přihlaste se prosím znovu v Nastavení."
             );
           }
           lastAutoFailRef.current = Date.now();
@@ -609,12 +592,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const login = async (creds: AuthCredentials) => {
     const cleanCreds: AuthCredentials = {
-      ...creds,
-      sso_token: creds.auth_mode === "sso" ? creds.sso_token : "",
+      environment: creds.environment || activeEnv,
+      username: creds.username.trim(),
+      password: creds.password,
+      tenant_id: creds.tenant_id || "ASOLEU",
+      client_id: creds.client_id || "",
+      scope: creds.scope || "",
     };
     const data = await ApiClient.login(cleanCreds);
 
-    stateRef.current.activeEnv = cleanCreds.environment || activeEnv;
+    stateRef.current.activeEnv = cleanCreds.environment;
     stateRef.current.masterToken = data.access_token;
     stateRef.current.impersonatedToken = null;
     stateRef.current.impersonatedTenantId = null;
@@ -637,8 +624,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
 
     const info = updateExpirationFromToken(data.access_token, data.user_claims?.exp);
-    setAuthMode(cleanCreds.auth_mode);
-    setCanAutoRefresh(cleanCreds.auth_mode !== "sso");
+    setCanAutoRefresh(Boolean(cleanCreds.username && cleanCreds.password));
     setSessionExpired(Boolean(info?.is_expired));
     setRefreshError(null);
     setLastRefreshAt(new Date().toLocaleTimeString("cs-CZ"));
@@ -749,7 +735,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         isLoggedIn,
         isImpersonated,
         canAutoRefresh,
-        authMode,
         isRefreshingToken,
         sessionExpired,
         refreshError,

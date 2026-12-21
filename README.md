@@ -60,7 +60,7 @@ Vite vývojový server běží na `http://localhost:5173` a požadavky `/api` au
 
 ## 🔐 Bezpečnost a Autentikace
 Aplikace podporuje:
-- Přihlašování uživatelským jménem a heslem (OAuth password grant flow).
-- Klientské klíče (Client Credentials grant flow).
-- Přímé vložení SSO Bearer JWT tokenu.
-- Automatické bezvýpadkové prodlužování tokenů před expirací.
+- Přihlašování uživatelským jménem a heslem (OAuth 2.0 Password Grant flow přes výchozího klienta `plaza-pass`, bez nutnosti `client_secret`).
+- Volitelné upřesnění `Tenant ID` (výchozí `ASOLEU`), `Client ID` a `Scope`.
+- Automatické bezvýpadkové prodlužování tokenů před expirací (včetně aktivního impersonačního tokenu).
+- Impersonaci tenantů v rámci hlavičky aplikace.
