@@ -141,13 +141,13 @@ def _get_service_token(cfg: Dict[str, Any], force_refresh: bool = False) -> str:
             username=cfg["username"],
             password=cfg["password"],
         )
-        token = res.get("access_token")
+        token = res.get("access_token") if isinstance(res, dict) else (res if isinstance(res, str) else None)
         if not token:
             raise RuntimeError("IDP nevrátilo access_token pro servisní účet.")
 
         exp = _decode_jwt_exp(token)
         if exp <= 0.0:
-            expires_in = float(res.get("expires_in") or 900)
+            expires_in = float(res.get("expires_in") or 900) if isinstance(res, dict) else 900.0
             exp = time.time() + expires_in
         _cached_token = token
         _cached_token_exp = exp
