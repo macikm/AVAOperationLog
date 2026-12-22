@@ -281,6 +281,81 @@ def get_operating_logs(
         raise_api_error(e)
 
 
+class OperationCountsRequest(BaseModel):
+    operation_ids: List[str]
+    env: str = "Produkce"
+
+
+@app.post("/api/logs/operation-counts")
+def get_operation_counts(
+    req: OperationCountsRequest,
+    authorization: Optional[str] = Header(None),
+    x_tenant: Optional[str] = Header(None),
+):
+    token, tenant_id = extract_token_and_tenant(authorization, x_tenant)
+    _, api_url = get_environment_urls(req.env)
+
+    unique_ids: List[str] = []
+    seen = set()
+    for raw_id in req.operation_ids:
+        op_id = str(raw_id or "").strip()
+        if op_id and op_id not in seen:
+            seen.add(op_id)
+            unique_ids.append(op_id)
+        if len(unique_ids) >= 60:
+            break
+
+    if not unique_ids:
+        return {"counts": {}}
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    counts: Dict[str, int] = {}
+    unauthorized_detected = False
+
+    def fetch_one(op_id: str):
+        try:
+            data = api_client.fetch_logs_page(
+                api_url,
+                token,
+                tenant_id,
+                limit=1,
+                offset=0,
+                filters={"operationId": op_id, "include_system": True},
+            )
+            if isinstance(data, dict):
+                total = data.get("totalCount")
+                if total is not None:
+                    return op_id, int(total), False
+                items = data.get("items", [])
+                return op_id, len(items) if isinstance(items, list) else 0, False
+            if isinstance(data, list):
+                return op_id, len(data), False
+            return op_id, None, False
+        except Exception as err:
+            if is_unauthorized_error(err):
+                return op_id, None, True
+            return op_id, None, False
+
+    with ThreadPoolExecutor(max_workers=15) as executor:
+        futures = [executor.submit(fetch_one, op_id) for op_id in unique_ids]
+        for fut in as_completed(futures):
+            op_id, total, is_unauth = fut.result()
+            if is_unauth:
+                unauthorized_detected = True
+                continue
+            if total is not None:
+                counts[op_id] = total
+
+    if unauthorized_detected and not counts:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Platnost přístupového tokenu vypršela při načítání počtu událostí (HTTP 401).",
+        )
+
+    return {"counts": counts}
+
+
 # --- TAB 2: VSTUPNÍ FRONTA (SourcingData) ---
 @app.get("/api/input-queue")
 def get_input_queue(

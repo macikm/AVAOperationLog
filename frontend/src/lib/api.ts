@@ -203,6 +203,19 @@ export class ApiClient {
     );
   }
 
+  static async getOperationCounts(env: string, token: string, tenantId: string, operationIds: string[]) {
+    return this.fetchWithAuthRetry(
+      "/api/logs/operation-counts",
+      {
+        method: "POST",
+        token,
+        tenantId,
+        body: JSON.stringify({ env, operation_ids: operationIds }),
+      },
+      "Načtení celkových počtů událostí selhalo"
+    );
+  }
+
   // --- INPUT QUEUE ---
   static async getInputQueue(env: string, token: string, tenantId: string, params: Record<string, any>) {
     const query = new URLSearchParams({ env });

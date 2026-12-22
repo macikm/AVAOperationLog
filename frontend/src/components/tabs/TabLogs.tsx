@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   Search,
   Filter,
@@ -111,6 +111,9 @@ export const TabLogs: React.FC<TabLogsProps> = ({
 
   // Map of operationId -> full context events (lazy loaded)
   const [fetchedDetailsMap, setFetchedDetailsMap] = useState<Record<string, any[]>>({});
+  // Map of operationId -> total event count across entire operation (background loaded)
+  const [opTotalCounts, setOpTotalCounts] = useState<Record<string, number>>({});
+  const requestedCountsRef = useRef<Set<string>>(new Set());
 
   // Filter toolbar inputs (API filters)
   const [apiOpId, setApiOpId] = useState(() => {
@@ -286,6 +289,8 @@ export const TabLogs: React.FC<TabLogsProps> = ({
         setRawLogs(newItems);
         setCurrentOffset(0);
         setFetchedDetailsMap({});
+        setOpTotalCounts({});
+        requestedCountsRef.current.clear();
         setSelectedOpId(null);
         setSelectedEventId(null);
       }
@@ -349,6 +354,14 @@ export const TabLogs: React.FC<TabLogsProps> = ({
       }
     }
 
+    // Merge background total counts for operations in opMap
+    for (const [opId, totalCnt] of Object.entries(opTotalCounts)) {
+      if (opMap.has(opId) && typeof totalCnt === "number") {
+        const op = opMap.get(opId)!;
+        op.count = Math.max(op.count, totalCnt);
+      }
+    }
+
     // Merge detail counts for active operations in opMap if loaded
     for (const [opId, events] of Object.entries(fetchedDetailsMap)) {
       if (opMap.has(opId) && Array.isArray(events) && events.length > 0) {
@@ -377,7 +390,41 @@ export const TabLogs: React.FC<TabLogsProps> = ({
       const db = b.firstSeen ? new Date(b.firstSeen).getTime() : 0;
       return db - da;
     });
-  }, [rawLogs, fetchedDetailsMap, apiOpId]);
+  }, [rawLogs, fetchedDetailsMap, opTotalCounts, apiOpId]);
+
+  // Background fetch of total event counts per operationId (without blocking UI)
+  useEffect(() => {
+    if (!activeToken || !isLoggedIn || distinctOperations.length === 0) return;
+
+    const missingIds = distinctOperations
+      .map((op) => op.operationId)
+      .filter(
+        (id) =>
+          id &&
+          !fetchedDetailsMap[id] &&
+          opTotalCounts[id] === undefined &&
+          !requestedCountsRef.current.has(id)
+      )
+      .slice(0, 60);
+
+    if (missingIds.length === 0) return;
+
+    missingIds.forEach((id) => requestedCountsRef.current.add(id));
+    let cancelled = false;
+
+    ApiClient.getOperationCounts(activeEnv, activeToken, activeTenantId, missingIds)
+      .then((res) => {
+        if (cancelled || !res?.counts) return;
+        setOpTotalCounts((prev) => ({ ...prev, ...res.counts }));
+      })
+      .catch((err) => {
+        console.warn("Background operation counts fetch failed:", err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [distinctOperations, fetchedDetailsMap, opTotalCounts, activeEnv, activeToken, activeTenantId, isLoggedIn]);
 
   // System events without operationId
   const systemLogs = useMemo(() => {
