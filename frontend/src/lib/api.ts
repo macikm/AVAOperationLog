@@ -348,6 +348,26 @@ export class ApiClient {
     );
   }
 
+  static async updateGrpcMonitorConfig(
+    token: string,
+    config: {
+      recipients?: string[];
+      threshold?: number;
+      interval_minutes?: number;
+      enabled?: boolean;
+    }
+  ) {
+    return this.fetchWithAuthRetry(
+      "/api/grpc-monitor/config",
+      {
+        method: "PUT",
+        token,
+        body: JSON.stringify(config),
+      },
+      "Uložení konfigurace gRPC monitoru selhalo"
+    );
+  }
+
   static async runGrpcMonitorNow(env: string, token: string, tenantId: string, sendEmail = true) {
     return this.fetchWithAuthRetry(
       "/api/grpc-monitor/run",

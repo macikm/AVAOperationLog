@@ -51,7 +51,7 @@ def _env_int(name: str, default: int, min_val: int = 1) -> int:
 
 
 def get_monitor_config() -> Dict[str, Any]:
-    """Načte aktuální konfiguraci monitoringu z proměnných prostředí."""
+    """Načte aktuální konfiguraci monitoringu z proměnných prostředí a aplikuje UI přepsání ze stavového souboru."""
     recipients_raw = os.getenv(
         "GRPC_MONITOR_RECIPIENTS",
         "martin.macko@assecosol.com,martin.macko@seznam.cz",
@@ -62,8 +62,9 @@ def get_monitor_config() -> Dict[str, Any]:
     smtp_from = os.getenv("SMTP_FROM", "").strip() or smtp_user
     smtp_port = _env_int("SMTP_PORT", 465, min_val=1)
     smtp_use_ssl = _env_bool("SMTP_USE_SSL", smtp_port == 465)
+    state_file = os.getenv("GRPC_MONITOR_STATE_FILE", DEFAULT_STATE_FILE).strip() or DEFAULT_STATE_FILE
 
-    return {
+    cfg = {
         "enabled": _env_bool("GRPC_MONITOR_ENABLED", False),
         "interval_minutes": _env_int("GRPC_MONITOR_INTERVAL_MINUTES", 30, min_val=1),
         "threshold": _env_int("GRPC_MONITOR_THRESHOLD", 5, min_val=0),
@@ -72,7 +73,7 @@ def get_monitor_config() -> Dict[str, Any]:
         "username": os.getenv("GRPC_MONITOR_USERNAME", "").strip(),
         "password": os.getenv("GRPC_MONITOR_PASSWORD", ""),
         "max_workers": _env_int("GRPC_MONITOR_MAX_WORKERS", 15, min_val=1),
-        "state_file": os.getenv("GRPC_MONITOR_STATE_FILE", DEFAULT_STATE_FILE).strip() or DEFAULT_STATE_FILE,
+        "state_file": state_file,
         "recipients": recipients,
         "smtp_host": os.getenv("SMTP_HOST", "smtp.seznam.cz").strip() or "smtp.seznam.cz",
         "smtp_port": smtp_port,
@@ -81,6 +82,27 @@ def get_monitor_config() -> Dict[str, Any]:
         "smtp_password": os.getenv("SMTP_PASSWORD", ""),
         "smtp_from": smtp_from,
     }
+
+    state = _load_state(state_file)
+    overrides = state.get("config_overrides") or {}
+    if isinstance(overrides, dict):
+        if isinstance(overrides.get("recipients"), list):
+            clean_rec = [str(r).strip() for r in overrides["recipients"] if str(r).strip()]
+            cfg["recipients"] = clean_rec
+        if "threshold" in overrides and overrides["threshold"] is not None:
+            try:
+                cfg["threshold"] = max(0, int(overrides["threshold"]))
+            except (TypeError, ValueError):
+                pass
+        if "interval_minutes" in overrides and overrides["interval_minutes"] is not None:
+            try:
+                cfg["interval_minutes"] = max(1, int(overrides["interval_minutes"]))
+            except (TypeError, ValueError):
+                pass
+        if "enabled" in overrides and isinstance(overrides["enabled"], bool):
+            cfg["enabled"] = overrides["enabled"]
+
+    return cfg
 
 
 def _decode_jwt_exp(token: str) -> float:
@@ -132,20 +154,27 @@ def _get_service_token(cfg: Dict[str, Any], force_refresh: bool = False) -> str:
         return token
 
 
+def _get_admin_users() -> List[str]:
+    raw = os.getenv("GRPC_MONITOR_ADMIN_USERS", "martin.macko@assecosol.com")
+    return [u.strip().lower() for u in raw.split(",") if u.strip()]
+
+
 def _load_state(state_file: str) -> Dict[str, Any]:
     if not os.path.exists(state_file):
-        return {"active_incidents": {}, "last_run": None}
+        return {"active_incidents": {}, "last_run": None, "config_overrides": {}, "admin_subs": []}
     try:
         with open(state_file, "r", encoding="utf-8") as f:
             data = json.load(f)
         if not isinstance(data, dict):
-            return {"active_incidents": {}, "last_run": None}
+            return {"active_incidents": {}, "last_run": None, "config_overrides": {}, "admin_subs": []}
         data.setdefault("active_incidents", {})
         data.setdefault("last_run", None)
+        data.setdefault("config_overrides", {})
+        data.setdefault("admin_subs", [])
         return data
     except Exception as e:
         logger.warning(f"Nepodařilo se načíst stavový soubor {state_file}: {e}")
-        return {"active_incidents": {}, "last_run": None}
+        return {"active_incidents": {}, "last_run": None, "config_overrides": {}, "admin_subs": []}
 
 
 def _save_state(state_file: str, state: Dict[str, Any]) -> None:
@@ -632,7 +661,96 @@ def run_check(
         _run_lock.release()
 
 
-def get_monitor_status() -> Dict[str, Any]:
+def register_admin_sub_if_allowed(username: str, token: str) -> None:
+    """Pokud se přihlásí oprávněný správce monitoru, uloží jeho JWT sub pro autorizaci úprav konfigurace."""
+    if not username or not token:
+        return
+    if username.strip().lower() not in _get_admin_users():
+        return
+    claims = api_client.parse_jwt_token(token)
+    sub = str(claims.get("sub") or "").strip()
+    if not sub:
+        return
+    state_file = os.getenv("GRPC_MONITOR_STATE_FILE", DEFAULT_STATE_FILE).strip() or DEFAULT_STATE_FILE
+    state = _load_state(state_file)
+    admin_subs = [str(s) for s in (state.get("admin_subs") or []) if s]
+    if sub not in admin_subs:
+        admin_subs.append(sub)
+        state["admin_subs"] = admin_subs
+        _save_state(state_file, state)
+
+
+def is_monitor_admin(token: Optional[str]) -> bool:
+    """Ověří, zda Bearer token patří oprávněnému správci monitoru (martin.macko@assecosol.com)."""
+    if not token:
+        return False
+    claims = api_client.parse_jwt_token(token)
+    if not claims:
+        return False
+
+    allowed = set(_get_admin_users())
+    for field in ("email", "unique_name", "preferred_username", "upn", "name", "login_username"):
+        val = claims.get(field)
+        if isinstance(val, str) and val.strip().lower() in allowed:
+            return True
+
+    sub = str(claims.get("sub") or "").strip()
+    if sub:
+        state_file = os.getenv("GRPC_MONITOR_STATE_FILE", DEFAULT_STATE_FILE).strip() or DEFAULT_STATE_FILE
+        state = _load_state(state_file)
+        if sub in (state.get("admin_subs") or []):
+            return True
+
+    return False
+
+
+def update_monitor_config(updates: Dict[str, Any], token: Optional[str] = None) -> Dict[str, Any]:
+    """Uloží přepsání konfigurace monitoru (příjemci, práh, interval, enabled) do stavového souboru."""
+    state_file = os.getenv("GRPC_MONITOR_STATE_FILE", DEFAULT_STATE_FILE).strip() or DEFAULT_STATE_FILE
+    state = _load_state(state_file)
+    overrides = dict(state.get("config_overrides") or {})
+
+    if "recipients" in updates and updates["recipients"] is not None:
+        raw_list = updates["recipients"]
+        if not isinstance(raw_list, list):
+            raise ValueError("Pole recipients musí být seznam e-mailových adres.")
+        cleaned: List[str] = []
+        seen = set()
+        for item in raw_list:
+            addr = str(item).strip()
+            if not addr:
+                continue
+            if "@" not in addr or "." not in addr.split("@")[-1]:
+                raise ValueError(f"Neplatná e-mailová adresa: {addr}")
+            low = addr.lower()
+            if low not in seen:
+                seen.add(low)
+                cleaned.append(addr)
+        if not cleaned:
+            raise ValueError("Musí být zadán alespoň jeden platný e-mail příjemce.")
+        overrides["recipients"] = cleaned
+
+    if "threshold" in updates and updates["threshold"] is not None:
+        val = int(updates["threshold"])
+        if val < 0:
+            raise ValueError("Práh zpráv musí být >= 0.")
+        overrides["threshold"] = val
+
+    if "interval_minutes" in updates and updates["interval_minutes"] is not None:
+        val = int(updates["interval_minutes"])
+        if val < 1:
+            raise ValueError("Interval kontroly musí být alespoň 1 minuta.")
+        overrides["interval_minutes"] = val
+
+    if "enabled" in updates and updates["enabled"] is not None:
+        overrides["enabled"] = bool(updates["enabled"])
+
+    state["config_overrides"] = overrides
+    _save_state(state_file, state)
+    return get_monitor_status(token=token)
+
+
+def get_monitor_status(token: Optional[str] = None) -> Dict[str, Any]:
     """Vrátí konfiguraci (bez hesel) a stav posledního běhu monitoru."""
     cfg = get_monitor_config()
     state = _load_state(cfg["state_file"])
@@ -648,6 +766,7 @@ def get_monitor_status() -> Dict[str, Any]:
         "smtp_host": cfg["smtp_host"],
         "smtp_port": cfg["smtp_port"],
         "recipients": cfg["recipients"],
+        "can_edit_config": is_monitor_admin(token) if token else False,
         "is_running": _run_lock.locked(),
         "active_incidents_count": len(state.get("active_incidents", {})),
         "last_run": state.get("last_run"),
@@ -656,16 +775,6 @@ def get_monitor_status() -> Dict[str, Any]:
 
 async def background_monitor_loop(stop_event: asyncio.Event) -> None:
     """Asynchronní smyčka na pozadí spouštěná v rámci FastAPI lifespanu."""
-    cfg = get_monitor_config()
-    if not cfg["enabled"]:
-        logger.info("gRPC background monitor je vypnutý (GRPC_MONITOR_ENABLED != true).")
-        return
-
-    logger.info(
-        f"gRPC background monitor spuštěn: interval={cfg['interval_minutes']} min, "
-        f"práh > {cfg['threshold']}, prostředí={cfg['env']}, příjemci={cfg['recipients']}"
-    )
-
     # Krátké počáteční zpoždění po startu serveru, aby Uvicorn stihl naběhnout
     try:
         await asyncio.wait_for(stop_event.wait(), timeout=15)
@@ -673,7 +782,26 @@ async def background_monitor_loop(stop_event: asyncio.Event) -> None:
     except asyncio.TimeoutError:
         pass
 
+    was_enabled = False
     while not stop_event.is_set():
+        cfg = get_monitor_config()
+        if not cfg["enabled"]:
+            if was_enabled:
+                logger.info("gRPC background monitor byl pozastaven.")
+                was_enabled = False
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=60)
+                break
+            except asyncio.TimeoutError:
+                continue
+
+        if not was_enabled:
+            logger.info(
+                f"gRPC background monitor aktivní: interval={cfg['interval_minutes']} min, "
+                f"práh > {cfg['threshold']}, prostředí={cfg['env']}, příjemci={cfg['recipients']}"
+            )
+            was_enabled = True
+
         try:
             await asyncio.to_thread(run_check)
         except Exception as e:

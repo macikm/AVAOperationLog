@@ -151,7 +151,9 @@ def login(req: LoginRequest):
         if not token:
             raise HTTPException(status_code=400, detail="IDP nevrátil žádný access_token.")
 
+        grpc_monitor.register_admin_sub_if_allowed(req.username, token)
         claims = api_client.parse_jwt_token(token)
+        claims["login_username"] = req.username.strip()
         expiration = api_client.get_token_expiration_info(token)
 
         return {
@@ -827,13 +829,47 @@ class GrpcMonitorRunRequest(BaseModel):
     send_email: bool = True
 
 
+class GrpcMonitorConfigRequest(BaseModel):
+    recipients: Optional[List[str]] = None
+    threshold: Optional[int] = None
+    interval_minutes: Optional[int] = None
+    enabled: Optional[bool] = None
+
+
 @app.get("/api/grpc-monitor/status")
 def get_grpc_monitor_status(
     authorization: Optional[str] = Header(None),
+    x_tenant: Optional[str] = Header(None),
 ):
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Chybí Bearer token.")
-    return grpc_monitor.get_monitor_status()
+    token, _ = extract_token_and_tenant(authorization, x_tenant)
+    return grpc_monitor.get_monitor_status(token=token)
+
+
+@app.put("/api/grpc-monitor/config")
+def update_grpc_monitor_config(
+    req: GrpcMonitorConfigRequest,
+    authorization: Optional[str] = Header(None),
+    x_tenant: Optional[str] = Header(None),
+):
+    token, _ = extract_token_and_tenant(authorization, x_tenant)
+    if not grpc_monitor.is_monitor_admin(token):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Úprava konfigurace monitoru je povolena pouze pro oprávněného správce.",
+        )
+    try:
+        updated = grpc_monitor.update_monitor_config(
+            {
+                "recipients": req.recipients,
+                "threshold": req.threshold,
+                "interval_minutes": req.interval_minutes,
+                "enabled": req.enabled,
+            },
+            token=token,
+        )
+        return {"status": "ok", "monitor": updated}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.post("/api/grpc-monitor/run")
@@ -856,7 +892,7 @@ def run_grpc_monitor_now(
             override_env=req.env if req else None,
             send_email=req.send_email if req else True,
         )
-        return {"status": "ok", "run": result, "monitor": grpc_monitor.get_monitor_status()}
+        return {"status": "ok", "run": result, "monitor": grpc_monitor.get_monitor_status(token=token)}
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

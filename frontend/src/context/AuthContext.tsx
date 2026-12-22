@@ -27,6 +27,7 @@ interface AuthContextType {
   activeTenantId: string;
   targetOrgCode: string | null;
   userClaims: UserClaims | null;
+  loggedInUsername: string | null;
   expiration: ExpirationInfo | null;
   tenantsList: TenantItem[];
   isLoadingTenants: boolean;
@@ -715,6 +716,17 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   };
 
+  const loggedInUsername = React.useMemo(() => {
+    const fromClaims =
+      userClaims?.login_username ||
+      userClaims?.email ||
+      userClaims?.unique_name ||
+      userClaims?.preferred_username;
+    if (typeof fromClaims === "string" && fromClaims.trim()) return fromClaims.trim();
+    const creds = getRefreshableCreds(activeEnv);
+    return creds?.username?.trim() || null;
+  }, [userClaims, masterToken, activeEnv]);
+
   return (
     <AuthContext.Provider
       value={{
@@ -728,6 +740,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         activeTenantId,
         targetOrgCode,
         userClaims,
+        loggedInUsername,
         expiration,
         tenantsList,
         isLoadingTenants,

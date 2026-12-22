@@ -22,6 +22,8 @@ import {
   Square,
   Bot,
   Mail,
+  Settings,
+  Plus,
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { ApiClient } from "../../lib/api";
@@ -128,7 +130,7 @@ function formatAgentSimpleValue(val: any): string {
 }
 
 export const TabGrpcConsumers: React.FC = () => {
-  const { activeEnv, activeToken, activeTenantId, isLoggedIn } = useAuth();
+  const { activeEnv, activeToken, masterToken, activeTenantId, isLoggedIn, loggedInUsername } = useAuth();
 
   const [loading, setLoading] = useState(false);
   const [consumers, setConsumers] = useState<any[]>([]);
@@ -169,19 +171,90 @@ export const TabGrpcConsumers: React.FC = () => {
   const [isRunningMonitor, setIsRunningMonitor] = useState(false);
   const [monitorNotice, setMonitorNotice] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
+  // Admin-only monitor config dialog
+  const [monitorConfigOpen, setMonitorConfigOpen] = useState(false);
+  const [cfgRecipients, setCfgRecipients] = useState<string[]>([]);
+  const [cfgNewEmail, setCfgNewEmail] = useState("");
+  const [cfgThreshold, setCfgThreshold] = useState<number>(5);
+  const [cfgInterval, setCfgInterval] = useState<number>(30);
+  const [cfgEnabled, setCfgEnabled] = useState<boolean>(false);
+  const [cfgError, setCfgError] = useState<string | null>(null);
+  const [savingConfig, setSavingConfig] = useState(false);
+
+  const authTokenForAdmin = masterToken || activeToken || "";
+  const isMonitorAdmin =
+    Boolean(monitorStatus?.can_edit_config) &&
+    (!loggedInUsername || loggedInUsername.toLowerCase() === "martin.macko@assecosol.com");
+
   const fetchMonitorStatus = useCallback(async () => {
-    if (!isLoggedIn || !activeToken) return;
+    if (!isLoggedIn || !authTokenForAdmin) return;
     try {
-      const res = await ApiClient.getGrpcMonitorStatus(activeToken);
+      const res = await ApiClient.getGrpcMonitorStatus(authTokenForAdmin);
       setMonitorStatus(res);
     } catch {
       // Neobtěžujeme uživatele při běžném načtení statusu monitoru
     }
-  }, [isLoggedIn, activeToken]);
+  }, [isLoggedIn, authTokenForAdmin]);
 
   useEffect(() => {
     fetchMonitorStatus();
   }, [fetchMonitorStatus]);
+
+  const openMonitorConfig = () => {
+    if (!isMonitorAdmin || !monitorStatus) return;
+    setCfgRecipients(Array.isArray(monitorStatus.recipients) ? [...monitorStatus.recipients] : []);
+    setCfgNewEmail("");
+    setCfgThreshold(typeof monitorStatus.threshold === "number" ? monitorStatus.threshold : 5);
+    setCfgInterval(typeof monitorStatus.interval_minutes === "number" ? monitorStatus.interval_minutes : 30);
+    setCfgEnabled(Boolean(monitorStatus.enabled));
+    setCfgError(null);
+    setMonitorConfigOpen(true);
+  };
+
+  const handleAddRecipient = () => {
+    const email = cfgNewEmail.trim();
+    if (!email) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setCfgError(`Neplatná e-mailová adresa: ${email}`);
+      return;
+    }
+    if (cfgRecipients.some((r) => r.toLowerCase() === email.toLowerCase())) {
+      setCfgError("Tato e-mailová adresa už v seznamu je.");
+      return;
+    }
+    setCfgError(null);
+    setCfgRecipients([...cfgRecipients, email]);
+    setCfgNewEmail("");
+  };
+
+  const handleSaveMonitorConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isMonitorAdmin || savingConfig) return;
+    if (cfgRecipients.length === 0) {
+      setCfgError("Musí zůstat alespoň jeden e-mail příjemce.");
+      return;
+    }
+    setSavingConfig(true);
+    setCfgError(null);
+    try {
+      const res = await ApiClient.updateGrpcMonitorConfig(authTokenForAdmin, {
+        recipients: cfgRecipients,
+        threshold: cfgThreshold,
+        interval_minutes: cfgInterval,
+        enabled: cfgEnabled,
+      });
+      if (res?.monitor) setMonitorStatus(res.monitor);
+      setMonitorConfigOpen(false);
+      setMonitorNotice({
+        type: "ok",
+        text: `Konfigurace monitoru uložena (${cfgRecipients.length} příjemců, práh > ${cfgThreshold}, interval ${cfgInterval} min, worker ${cfgEnabled ? "zapnut" : "vypnut"}).`,
+      });
+    } catch (err: any) {
+      setCfgError(err?.message || "Uložení konfigurace selhalo.");
+    } finally {
+      setSavingConfig(false);
+    }
+  };
 
   const handleRunMonitorNow = async () => {
     if (!isLoggedIn || !activeToken || isRunningMonitor) return;
@@ -707,6 +780,19 @@ export const TabGrpcConsumers: React.FC = () => {
               )}
               <span>{isRunningMonitor ? "Monitoruji..." : "Monitoring & Mail"}</span>
             </Button>
+
+            {isMonitorAdmin && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={openMonitorConfig}
+                className="gap-1.5 h-8 text-xs border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                title="Nastavení příjemců a parametrů gRPC monitoru (pouze správce)"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>Nastavení monitoru</span>
+              </Button>
+            )}
 
             <Button
               variant="outline"
@@ -1608,6 +1694,144 @@ export const TabGrpcConsumers: React.FC = () => {
                 </div>
               )}
             </div>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Admin-Only Monitor Configuration Modal */}
+      {isMonitorAdmin && (
+        <Dialog open={monitorConfigOpen} onOpenChange={setMonitorConfigOpen}>
+          <DialogContent className="sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <Settings className="w-4 h-4 text-indigo-600" />
+                <span>Nastavení gRPC monitoru &amp; e-mailů</span>
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                Viditelné a upravitelné pouze pro účet <code>martin.macko@assecosol.com</code>. Změny se ihned uloží do
+                stavového souboru bez nutnosti restartovat kontejner.
+              </DialogDescription>
+            </DialogHeader>
+
+            <form onSubmit={handleSaveMonitorConfig} className="space-y-4 mt-1">
+              {cfgError && (
+                <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                  {cfgError}
+                </div>
+              )}
+
+              {/* Recipients */}
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                  Příjemci souhrnného reportu ({cfgRecipients.length})
+                </label>
+                <div className="flex flex-wrap gap-1.5 p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/50 min-h-[42px]">
+                  {cfgRecipients.length === 0 ? (
+                    <span className="text-xs text-slate-400">Žádní příjemci nejsou vybráni</span>
+                  ) : (
+                    cfgRecipients.map((email) => (
+                      <span
+                        key={email}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-mono bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
+                      >
+                        <span>{email}</span>
+                        <button
+                          type="button"
+                          onClick={() => setCfgRecipients(cfgRecipients.filter((r) => r !== email))}
+                          className="text-indigo-400 hover:text-red-600 dark:hover:text-red-400"
+                          title={`Odebrat ${email}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <Input
+                    type="email"
+                    placeholder="Přidat e-mailovou adresu..."
+                    value={cfgNewEmail}
+                    onChange={(e) => setCfgNewEmail(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddRecipient();
+                      }
+                    }}
+                    className="h-8 text-xs font-mono"
+                  />
+                  <Button type="button" variant="outline" size="sm" onClick={handleAddRecipient} className="h-8 text-xs gap-1">
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Přidat</span>
+                  </Button>
+                </div>
+              </div>
+
+              {/* Threshold & Interval */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                    Práh zpráv (totalMessages &gt;)
+                  </label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={cfgThreshold}
+                    onChange={(e) => setCfgThreshold(Math.max(0, Number(e.target.value) || 0))}
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                    Interval kontroly (minuty)
+                  </label>
+                  <Input
+                    type="number"
+                    min={1}
+                    value={cfgInterval}
+                    onChange={(e) => setCfgInterval(Math.max(1, Number(e.target.value) || 1))}
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* Enable / Disable Auto Worker */}
+              <div className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/50">
+                <div>
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Automatický worker na pozadí
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Pravidelná kontrola každých {cfgInterval} min a odesílání e-mailů přes {monitorStatus?.smtp_host || "SMTP"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={cfgEnabled}
+                  onClick={() => setCfgEnabled(!cfgEnabled)}
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                    cfgEnabled ? "bg-emerald-600" : "bg-slate-300 dark:bg-slate-600"
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                      cfgEnabled ? "translate-x-4" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <Button type="button" variant="outline" size="sm" onClick={() => setMonitorConfigOpen(false)} className="h-8 text-xs">
+                  Zrušit
+                </Button>
+                <Button type="submit" size="sm" disabled={savingConfig} className="h-8 text-xs bg-indigo-600 hover:bg-indigo-700 text-white">
+                  {savingConfig ? "Ukládám..." : "Uložit nastavení"}
+                </Button>
+              </div>
+            </form>
           </DialogContent>
         </Dialog>
       )}
