@@ -114,6 +114,10 @@ export const TabLogs: React.FC<TabLogsProps> = ({
   // Map of operationId -> total event count across entire operation (background loaded)
   const [opTotalCounts, setOpTotalCounts] = useState<Record<string, number>>({});
   const requestedCountsRef = useRef<Set<string>>(new Set());
+  const fetchedDetailsRef = useRef<Record<string, any[]>>({});
+  const opTotalCountsRef = useRef<Record<string, number>>({});
+  fetchedDetailsRef.current = fetchedDetailsMap;
+  opTotalCountsRef.current = opTotalCounts;
 
   // Filter toolbar inputs (API filters)
   const [apiOpId, setApiOpId] = useState(() => {
@@ -401,8 +405,8 @@ export const TabLogs: React.FC<TabLogsProps> = ({
       .filter(
         (id) =>
           id &&
-          !fetchedDetailsMap[id] &&
-          opTotalCounts[id] === undefined &&
+          !fetchedDetailsRef.current[id] &&
+          opTotalCountsRef.current[id] === undefined &&
           !requestedCountsRef.current.has(id)
       )
       .slice(0, 60);
@@ -410,21 +414,16 @@ export const TabLogs: React.FC<TabLogsProps> = ({
     if (missingIds.length === 0) return;
 
     missingIds.forEach((id) => requestedCountsRef.current.add(id));
-    let cancelled = false;
 
     ApiClient.getOperationCounts(activeEnv, activeToken, activeTenantId, missingIds)
       .then((res) => {
-        if (cancelled || !res?.counts) return;
+        if (!res?.counts) return;
         setOpTotalCounts((prev) => ({ ...prev, ...res.counts }));
       })
       .catch((err) => {
         console.warn("Background operation counts fetch failed:", err);
       });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [distinctOperations, fetchedDetailsMap, opTotalCounts, activeEnv, activeToken, activeTenantId, isLoggedIn]);
+  }, [distinctOperations, activeEnv, activeToken, activeTenantId, isLoggedIn]);
 
   // System events without operationId
   const systemLogs = useMemo(() => {
