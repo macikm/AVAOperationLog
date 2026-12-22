@@ -134,16 +134,23 @@ export const TabOutputQueue: React.FC<TabOutputQueueProps> = ({
         setResultId(res.resolved_result_id);
       }
 
-      // If we have items and none currently selected, keep previous or select first if user jumped from logs
-      if (newItems.length > 0) {
-        if (qResultId || qOperationId) {
-          handleSelectItem(newItems[0]);
+      // Reset or update selected item according to new results
+      if (newItems.length === 0) {
+        setSelectedItem(null);
+      } else if (qResultId || qOperationId) {
+        handleSelectItem(newItems[0]);
+      } else if (selectedItem) {
+        const currentKey = getItemKey(selectedItem);
+        const stillPresent = newItems.some((it: any) => getItemKey(it) === currentKey);
+        if (!stillPresent) {
+          setSelectedItem(null);
         }
       }
     } catch (err) {
       console.error(err);
       setItems([]);
       setTotalCount(0);
+      setSelectedItem(null);
     } finally {
       setLoading(false);
     }
