@@ -145,6 +145,61 @@ export const TabLogs: React.FC<TabLogsProps> = ({
   // Zone 3: Selected Event Row in the selected operation
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
 
+  // Resizable heights for Zone 1 and Zone 2 (with localStorage persistence)
+  const [zone1Height, setZone1Height] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem("ava_logs_zone1_height"));
+      return Number.isFinite(saved) && saved >= 120 && saved <= 750 ? saved : 240;
+    } catch {
+      return 240;
+    }
+  });
+  const [zone2Height, setZone2Height] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem("ava_logs_zone2_height"));
+      return Number.isFinite(saved) && saved >= 160 && saved <= 900 ? saved : 440;
+    } catch {
+      return 440;
+    }
+  });
+  const [activeSplitter, setActiveSplitter] = useState<1 | 2 | null>(null);
+
+  const startResize = useCallback(
+    (zone: 1 | 2, e: React.MouseEvent) => {
+      e.preventDefault();
+      const startY = e.clientY;
+      const startHeight = zone === 1 ? zone1Height : zone2Height;
+      setActiveSplitter(zone);
+
+      const onMouseMove = (moveEvent: MouseEvent) => {
+        const delta = moveEvent.clientY - startY;
+        if (zone === 1) {
+          const next = Math.min(750, Math.max(120, startHeight + delta));
+          setZone1Height(next);
+          try {
+            localStorage.setItem("ava_logs_zone1_height", String(next));
+          } catch {}
+        } else {
+          const next = Math.min(900, Math.max(160, startHeight + delta));
+          setZone2Height(next);
+          try {
+            localStorage.setItem("ava_logs_zone2_height", String(next));
+          } catch {}
+        }
+      };
+
+      const onMouseUp = () => {
+        setActiveSplitter(null);
+        window.removeEventListener("mousemove", onMouseMove);
+        window.removeEventListener("mouseup", onMouseUp);
+      };
+
+      window.addEventListener("mousemove", onMouseMove);
+      window.addEventListener("mouseup", onMouseUp);
+    },
+    [zone1Height, zone2Height]
+  );
+
   // Source metadata cache for Inspector
   const [sourceMetadata, setSourceMetadata] = useState<Record<string, any>>({});
   const [loadingSourceInfo, setLoadingSourceInfo] = useState(false);
@@ -350,6 +405,7 @@ export const TabLogs: React.FC<TabLogsProps> = ({
       try {
         const res = await ApiClient.getLogs(activeEnv, activeToken, activeTenantId, {
           operation_id: opId,
+          include_system: true,
           limit: 1000,
           offset: 0,
         });
@@ -734,7 +790,10 @@ export const TabLogs: React.FC<TabLogsProps> = ({
           </span>
         </div>
 
-        <div className="overflow-x-auto overflow-y-auto max-h-60">
+        <div
+          className="overflow-x-auto overflow-y-auto"
+          style={{ height: `${zone1Height}px` }}
+        >
           <table className="w-full text-left text-xs border-collapse min-w-[900px]">
             <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800/90 backdrop-blur z-10 border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold">
               <tr>
@@ -795,6 +854,20 @@ export const TabLogs: React.FC<TabLogsProps> = ({
             </tbody>
           </table>
         </div>
+        {/* Resizable Splitter for Zone 1 */}
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          onMouseDown={(e) => startResize(1, e)}
+          title="Tažením myší změníte výšku seznamu operačních cyklů"
+          className={`h-2.5 w-full cursor-row-resize flex items-center justify-center border-t border-slate-200 dark:border-slate-700 transition-colors select-none ${
+            activeSplitter === 1
+              ? "bg-teal-100 dark:bg-teal-900/60"
+              : "bg-slate-50 dark:bg-slate-800/70 hover:bg-teal-50 dark:hover:bg-teal-950/50"
+          }`}
+        >
+          <div className="w-12 h-1 rounded-full bg-slate-300 dark:bg-slate-600" />
+        </div>
       </Card>
 
       {/* ZÓNA 2: DETAIL GRID - SEZNAM VŠECH OPERACÍ / UDÁLOSTÍ VYBRANÉHO OPERATION ID */}
@@ -842,7 +915,10 @@ export const TabLogs: React.FC<TabLogsProps> = ({
             </div>
           </div>
 
-          <div className="overflow-x-auto overflow-y-auto max-h-[500px]">
+          <div
+            className="overflow-x-auto overflow-y-auto"
+            style={{ height: `${zone2Height}px` }}
+          >
             <table className="w-full text-left text-xs border-collapse min-w-[2150px]">
               <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 shadow-sm z-10 border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold">
                 <tr>
@@ -1012,6 +1088,20 @@ export const TabLogs: React.FC<TabLogsProps> = ({
                 )}
               </tbody>
             </table>
+          </div>
+          {/* Resizable Splitter for Zone 2 */}
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            onMouseDown={(e) => startResize(2, e)}
+            title="Tažením myší změníte výšku sledu událostí"
+            className={`h-2.5 w-full cursor-row-resize flex items-center justify-center border-t border-slate-200 dark:border-slate-700 transition-colors select-none ${
+              activeSplitter === 2
+                ? "bg-teal-100 dark:bg-teal-900/60"
+                : "bg-slate-50 dark:bg-slate-800/70 hover:bg-teal-50 dark:hover:bg-teal-950/50"
+            }`}
+          >
+            <div className="w-12 h-1 rounded-full bg-slate-300 dark:bg-slate-600" />
           </div>
         </Card>
       )}
@@ -1374,6 +1464,20 @@ export const TabLogs: React.FC<TabLogsProps> = ({
                 ))}
               </tbody>
             </table>
+          </div>
+          {/* Resizable Splitter for Zone 2 */}
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            onMouseDown={(e) => startResize(2, e)}
+            title="Tažením myší změníte výšku sledu událostí"
+            className={`h-2.5 w-full cursor-row-resize flex items-center justify-center border-t border-slate-200 dark:border-slate-700 transition-colors select-none ${
+              activeSplitter === 2
+                ? "bg-teal-100 dark:bg-teal-900/60"
+                : "bg-slate-50 dark:bg-slate-800/70 hover:bg-teal-50 dark:hover:bg-teal-950/50"
+            }`}
+          >
+            <div className="w-12 h-1 rounded-full bg-slate-300 dark:bg-slate-600" />
           </div>
         </Card>
       )}
