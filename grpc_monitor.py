@@ -25,6 +25,12 @@ ENVIRONMENTS = {
 }
 
 DEFAULT_STATE_FILE = os.path.join(os.path.dirname(__file__), "data", "grpc_monitor_state.json")
+DEFAULT_CRITICAL_CODES = [
+    "ASOLEU-BankApp-AP-",
+    "ASOLEU-ViDA-AP-",
+    "ASOLEU-ViDA-Pooling-AP-",
+    "ASOLEU-ViDA-Outbox-AP-",
+]
 
 _run_lock = threading.Lock()
 _token_cache_lock = threading.Lock()
@@ -58,6 +64,13 @@ def get_monitor_config() -> Dict[str, Any]:
     )
     recipients = [r.strip() for r in recipients_raw.split(",") if r.strip()]
 
+    critical_raw = os.getenv("GRPC_MONITOR_CRITICAL_CODES", "")
+    critical_codes = (
+        [c.strip() for c in critical_raw.split(",") if c.strip()]
+        if critical_raw.strip()
+        else list(DEFAULT_CRITICAL_CODES)
+    )
+
     smtp_user = os.getenv("SMTP_USER", "").strip()
     smtp_from = os.getenv("SMTP_FROM", "").strip() or smtp_user
     smtp_port = _env_int("SMTP_PORT", 465, min_val=1)
@@ -75,6 +88,7 @@ def get_monitor_config() -> Dict[str, Any]:
         "max_workers": _env_int("GRPC_MONITOR_MAX_WORKERS", 15, min_val=1),
         "state_file": state_file,
         "recipients": recipients,
+        "critical_codes": critical_codes,
         "smtp_host": os.getenv("SMTP_HOST", "smtp.seznam.cz").strip() or "smtp.seznam.cz",
         "smtp_port": smtp_port,
         "smtp_use_ssl": smtp_use_ssl,
@@ -243,6 +257,18 @@ def _format_duration(iso_start: str, now_dt: datetime) -> str:
         return "-"
 
 
+def _is_critical_consumer(code: str, critical_codes: List[str]) -> bool:
+    """Zjistí, zda kód konzumenta patří mezi kritické / prioritně sledované aplikace."""
+    if not code or not critical_codes:
+        return False
+    low = code.strip().lower()
+    for crit in critical_codes:
+        c = crit.strip().lower()
+        if c and (low == c or low.startswith(c)):
+            return True
+    return False
+
+
 def _build_email_bodies(
     cfg: Dict[str, Any],
     run_time_str: str,
@@ -262,7 +288,12 @@ def _build_email_bodies(
         parts.append(f"{len(resolved_alerts)} vyřešeno")
     summary_tag = ", ".join(parts) if parts else "přehled"
 
-    subject = f"[AVA Monitor - {cfg['env']}] gRPC fronty ({summary_tag})"
+    critical_active_count = sum(
+        1 for it in (new_alerts + persisting_alerts) if it.get("is_critical")
+    )
+    crit_prefix = f"⚠️ KRITICKÉ ({critical_active_count}) | " if critical_active_count > 0 else ""
+
+    subject = f"{crit_prefix}[AVA Monitor - {cfg['env']}] gRPC fronty ({summary_tag})"
 
     # Plain-text
     lines = [
@@ -274,25 +305,28 @@ def _build_email_bodies(
     if new_alerts:
         lines.append(f"=== NOVĚ NAD PRAHEM ({len(new_alerts)}) ===")
         for item in new_alerts:
+            tag = "[KRITICKÝ] " if item.get("is_critical") else ""
             lines.append(
-                f"- {item['code']} | total: {item['total']} (ready: {item['ready']}, unacked: {item['unacked']}, unproc: {item['unprocessable']}) | stav: {'Připojen' if item['connected'] else 'Odpojen'}"
+                f"- {tag}{item['code']} | total: {item['total']} (ready: {item['ready']}, unacked: {item['unacked']}, unproc: {item['unprocessable']}) | stav: {'Připojen' if item['connected'] else 'Odpojen'}"
             )
         lines.append("")
 
     if persisting_alerts:
         lines.append(f"=== STÁLE NAD PRAHEM / PŘIPOMENUTÍ ({len(persisting_alerts)}) ===")
         for item in persisting_alerts:
+            tag = "[KRITICKÝ] " if item.get("is_critical") else ""
             diff = item["delta"]
             diff_str = f"+{diff}" if diff > 0 else (str(diff) if diff < 0 else "stejně (0)")
             lines.append(
-                f"- {item['code']} | total: {item['total']} (změna: {diff_str}, trvá: {item['duration']}, kolečko #{item['checks_count']}) | stav: {'Připojen' if item['connected'] else 'Odpojen'}"
+                f"- {tag}{item['code']} | total: {item['total']} (změna: {diff_str}, trvá: {item['duration']}, kolečko #{item['checks_count']}) | stav: {'Připojen' if item['connected'] else 'Odpojen'}"
             )
         lines.append("")
 
     if resolved_alerts:
         lines.append(f"=== VYŘEŠENO - FRONTA PRÁZDNÁ ({len(resolved_alerts)}) ===")
         for item in resolved_alerts:
-            lines.append(f"- {item['code']} | původně: {item['prev_total']} -> nyní: 0 (trvalo: {item['duration']})")
+            tag = "[KRITICKÝ] " if item.get("is_critical") else ""
+            lines.append(f"- {tag}{item['code']} | původně: {item['prev_total']} -> nyní: 0 (trvalo: {item['duration']})")
         lines.append("")
 
     text_body = "\n".join(lines)
@@ -301,6 +335,19 @@ def _build_email_bodies(
     def render_rows(items: List[Dict[str, Any]], mode: str) -> str:
         rows_html = []
         for it in items:
+            is_crit = bool(it.get("is_critical"))
+            row_style = "background:#fef2f2;" if is_crit else ""
+            code_cell_style = (
+                "padding:8px;border-bottom:1px solid #e2e8f0;font-family:monospace;font-size:12px;"
+                + ("border-left:4px solid #dc2626;font-weight:700;color:#991b1b;" if is_crit else "")
+            )
+            crit_badge = (
+                "<span style='display:inline-block;margin-right:6px;padding:1px 6px;border-radius:4px;"
+                "background:#dc2626;color:#ffffff;font-family:Segoe UI,Arial,sans-serif;font-size:10px;"
+                "font-weight:700;letter-spacing:0.3px;vertical-align:middle;'>KRITICKÝ</span>"
+                if is_crit
+                else ""
+            )
             conn_badge = (
                 '<span style="color:#059669;font-weight:600;">Připojen</span>'
                 if it.get("connected")
@@ -309,8 +356,8 @@ def _build_email_bodies(
             if mode == "new":
                 extra = f"ready: {it['ready']} / unacked: {it['unacked']} / unproc: {it['unprocessable']}"
                 rows_html.append(
-                    f"<tr>"
-                    f"<td style='padding:8px;border-bottom:1px solid #e2e8f0;font-family:monospace;font-size:12px;'>{it['code']}</td>"
+                    f"<tr style='{row_style}'>"
+                    f"<td style='{code_cell_style}'>{crit_badge}{it['code']}</td>"
                     f"<td style='padding:8px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#b91c1c;text-align:right;'>{it['total']}</td>"
                     f"<td style='padding:8px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#475569;'>{extra}</td>"
                     f"<td style='padding:8px;border-bottom:1px solid #e2e8f0;font-size:12px;'>{conn_badge}</td>"
@@ -325,8 +372,8 @@ def _build_email_bodies(
                 else:
                     diff_html = "<span style='color:#64748b;'>stejně (0)</span>"
                 rows_html.append(
-                    f"<tr>"
-                    f"<td style='padding:8px;border-bottom:1px solid #e2e8f0;font-family:monospace;font-size:12px;'>{it['code']}</td>"
+                    f"<tr style='{row_style}'>"
+                    f"<td style='{code_cell_style}'>{crit_badge}{it['code']}</td>"
                     f"<td style='padding:8px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#d97706;text-align:right;'>{it['total']}</td>"
                     f"<td style='padding:8px;border-bottom:1px solid #e2e8f0;font-size:12px;text-align:right;'>{diff_html}</td>"
                     f"<td style='padding:8px;border-bottom:1px solid #e2e8f0;font-size:12px;'>{it['duration']} (#{it['checks_count']})</td>"
@@ -335,8 +382,8 @@ def _build_email_bodies(
                 )
             else:
                 rows_html.append(
-                    f"<tr>"
-                    f"<td style='padding:8px;border-bottom:1px solid #e2e8f0;font-family:monospace;font-size:12px;'>{it['code']}</td>"
+                    f"<tr style='{row_style}'>"
+                    f"<td style='{code_cell_style}'>{crit_badge}{it['code']}</td>"
                     f"<td style='padding:8px;border-bottom:1px solid #e2e8f0;font-size:12px;text-align:right;'>{it['prev_total']} &rarr; <strong>0</strong></td>"
                     f"<td style='padding:8px;border-bottom:1px solid #e2e8f0;font-size:12px;'>{it['duration']}</td>"
                     f"</tr>"
@@ -544,10 +591,12 @@ def run_check(
         resolved_alerts: List[Dict[str, Any]] = []
 
         threshold = cfg["threshold"]
+        critical_codes = cfg.get("critical_codes") or []
 
         for key, item in results_by_key.items():
             total = item["total"]
             was_active = key in prev_incidents
+            is_critical = _is_critical_consumer(item["code"], critical_codes)
 
             if total > threshold or (was_active and total > 0):
                 if was_active:
@@ -560,6 +609,7 @@ def run_check(
 
                     persisting_alerts.append({
                         **item,
+                        "is_critical": is_critical,
                         "first_seen": first_seen,
                         "prev_total": prev_total,
                         "delta": delta,
@@ -577,6 +627,7 @@ def run_check(
                 else:
                     new_alerts.append({
                         **item,
+                        "is_critical": is_critical,
                         "first_seen": now_iso,
                         "checks_count": 1,
                         "duration": "0m",
@@ -594,6 +645,7 @@ def run_check(
                 first_seen = prev.get("first_seen") or now_iso
                 resolved_alerts.append({
                     **item,
+                    "is_critical": is_critical,
                     "prev_total": int(prev.get("last_total", 0)),
                     "duration": _format_duration(first_seen, now_dt),
                 })
@@ -603,10 +655,10 @@ def run_check(
             if key not in results_by_key:
                 next_incidents[key] = prev
 
-        # Seřadit od nejvyššího počtu zpráv
-        new_alerts.sort(key=lambda x: x["total"], reverse=True)
-        persisting_alerts.sort(key=lambda x: x["total"], reverse=True)
-        resolved_alerts.sort(key=lambda x: x["prev_total"], reverse=True)
+        # Seřadit: kritičtí konzumenti vždy nahoře, pak podle počtu zpráv sestupně
+        new_alerts.sort(key=lambda x: (bool(x.get("is_critical")), x["total"]), reverse=True)
+        persisting_alerts.sort(key=lambda x: (bool(x.get("is_critical")), x["total"]), reverse=True)
+        resolved_alerts.sort(key=lambda x: (bool(x.get("is_critical")), x["prev_total"]), reverse=True)
 
         # 4. Odeslání souhrnného e-mailu
         email_sent = False
