@@ -319,16 +319,16 @@ def get_operation_counts(
                 api_url,
                 token,
                 tenant_id,
-                limit=1,
+                limit=1000,
                 offset=0,
                 filters={"operationId": op_id, "include_system": True},
             )
             if isinstance(data, dict):
-                total = data.get("totalCount")
-                if total is not None:
-                    return op_id, int(total), False
                 items = data.get("items", [])
-                return op_id, len(items) if isinstance(items, list) else 0, False
+                items_len = len(items) if isinstance(items, list) else 0
+                total = data.get("totalCount")
+                total_int = int(total) if total is not None else 0
+                return op_id, max(total_int, items_len), False
             if isinstance(data, list):
                 return op_id, len(data), False
             return op_id, None, False
