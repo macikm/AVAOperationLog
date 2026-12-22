@@ -1,7 +1,9 @@
 import os
 import json
+import asyncio
 import logging
 import requests
+from contextlib import asynccontextmanager
 from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, Header, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,6 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import api_client
+import grpc_monitor
 
 ENVIRONMENTS = {
     "Alpha": "alpha.avaplace.com",
@@ -24,7 +27,22 @@ DEFAULT_TENANT_ID = "ASOLEU"
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("ava-server")
 
-app = FastAPI(title="AVA Monitor API", version="2.0.0")
+
+@asynccontextmanager
+async def lifespan(app_instance: FastAPI):
+    stop_event = asyncio.Event()
+    monitor_task = asyncio.create_task(grpc_monitor.background_monitor_loop(stop_event))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        try:
+            await asyncio.wait_for(monitor_task, timeout=5)
+        except Exception:
+            monitor_task.cancel()
+
+
+app = FastAPI(title="AVA Monitor API", version="2.0.0", lifespan=lifespan)
 
 # Enable CORS for local Vite dev server (e.g. localhost:5173, localhost:3000)
 app.add_middleware(
@@ -802,6 +820,50 @@ def verify_grpc_consumers_batch(
         )
 
     return {"statuses": results}
+
+
+class GrpcMonitorRunRequest(BaseModel):
+    env: Optional[str] = None
+    send_email: bool = True
+
+
+@app.get("/api/grpc-monitor/status")
+def get_grpc_monitor_status(
+    authorization: Optional[str] = Header(None),
+):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Chybí Bearer token.")
+    return grpc_monitor.get_monitor_status()
+
+
+@app.post("/api/grpc-monitor/run")
+def run_grpc_monitor_now(
+    req: Optional[GrpcMonitorRunRequest] = None,
+    authorization: Optional[str] = Header(None),
+    x_tenant: Optional[str] = Header(None),
+):
+    token = None
+    tenant_id = None
+    if authorization and authorization.startswith("Bearer "):
+        token, tenant_id = extract_token_and_tenant(authorization, x_tenant)
+    else:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Chybí Bearer token.")
+
+    try:
+        result = grpc_monitor.run_check(
+            override_token=token,
+            override_tenant_id=tenant_id,
+            override_env=req.env if req else None,
+            send_email=req.send_email if req else True,
+        )
+        return {"status": "ok", "run": result, "monitor": grpc_monitor.get_monitor_status()}
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        if is_unauthorized_error(e):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e))
+        logger.error(f"Manual gRPC monitor run failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Kontrola gRPC monitoru selhala: {e}")
 
 
 def normalize_webhook_dict(w: dict) -> dict:

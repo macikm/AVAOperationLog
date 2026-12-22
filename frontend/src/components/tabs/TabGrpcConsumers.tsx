@@ -21,6 +21,7 @@ import {
   ArrowUp,
   Square,
   Bot,
+  Mail,
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { ApiClient } from "../../lib/api";
@@ -162,6 +163,57 @@ export const TabGrpcConsumers: React.FC = () => {
   const [isVerifyingBatch, setIsVerifyingBatch] = useState(false);
   const [verifyProgress, setVerifyProgress] = useState<{ current: number; total: number } | null>(null);
   const abortBatchRef = useRef(false);
+
+  // Background gRPC Monitor worker state
+  const [monitorStatus, setMonitorStatus] = useState<any | null>(null);
+  const [isRunningMonitor, setIsRunningMonitor] = useState(false);
+  const [monitorNotice, setMonitorNotice] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+
+  const fetchMonitorStatus = useCallback(async () => {
+    if (!isLoggedIn || !activeToken) return;
+    try {
+      const res = await ApiClient.getGrpcMonitorStatus(activeToken);
+      setMonitorStatus(res);
+    } catch {
+      // Neobtěžujeme uživatele při běžném načtení statusu monitoru
+    }
+  }, [isLoggedIn, activeToken]);
+
+  useEffect(() => {
+    fetchMonitorStatus();
+  }, [fetchMonitorStatus]);
+
+  const handleRunMonitorNow = async () => {
+    if (!isLoggedIn || !activeToken || isRunningMonitor) return;
+    setIsRunningMonitor(true);
+    setMonitorNotice(null);
+    try {
+      const res = await ApiClient.runGrpcMonitorNow(activeEnv, activeToken, activeTenantId, true);
+      const run = res?.run;
+      if (res?.monitor) setMonitorStatus(res.monitor);
+      if (run) {
+        const incidentsTotal = (run.new_count || 0) + (run.persisting_count || 0);
+        const mailInfo = run.email_sent
+          ? "E-mail odeslán."
+          : run.email_error
+          ? `Chyba e-mailu: ${run.email_error}`
+          : incidentsTotal === 0 && (run.resolved_count || 0) === 0
+          ? "Žádné fronty nad prahem (e-mail nebyl potřeba)."
+          : "E-mail neodeslán.";
+        setMonitorNotice({
+          type: run.email_error ? "error" : "ok",
+          text: `Kontrola hotova (${run.checked_consumers}/${run.total_consumers}): ${run.new_count} nových, ${run.persisting_count} trvajících, ${run.resolved_count} vyřešených. ${mailInfo}`,
+        });
+      }
+    } catch (err: any) {
+      setMonitorNotice({
+        type: "error",
+        text: err?.message || "Spuštění kontroly monitoru selhalo.",
+      });
+    } finally {
+      setIsRunningMonitor(false);
+    }
+  };
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -639,6 +691,26 @@ export const TabGrpcConsumers: React.FC = () => {
             <Button
               variant="outline"
               size="sm"
+              onClick={handleRunMonitorNow}
+              disabled={isRunningMonitor || loading}
+              className="gap-1.5 h-8 text-xs border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+              title={
+                monitorStatus?.last_run?.display_time
+                  ? `Poslední běh: ${monitorStatus.last_run.display_time} (práh > ${monitorStatus.threshold}, interval ${monitorStatus.interval_minutes} min)`
+                  : "Spustit kontrolu všech front a odeslat souhrnný e-mail"
+              }
+            >
+              {isRunningMonitor ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Mail className="w-3.5 h-3.5" />
+              )}
+              <span>{isRunningMonitor ? "Monitoruji..." : "Monitoring & Mail"}</span>
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
               onClick={fetchConsumers}
               disabled={loading}
               className="gap-1 h-8 text-xs"
@@ -648,6 +720,46 @@ export const TabGrpcConsumers: React.FC = () => {
             </Button>
           </div>
         </div>
+
+        {/* Monitor Status / Result Banner */}
+        {(monitorNotice || monitorStatus?.last_run) && (
+          <div
+            className={`px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs ${
+              monitorNotice?.type === "error"
+                ? "bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300"
+                : "bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-300"
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <Mail className="w-3.5 h-3.5 shrink-0" />
+              {monitorNotice ? (
+                <span>{monitorNotice.text}</span>
+              ) : (
+                <span>
+                  Poslední monitoring: <strong>{monitorStatus.last_run.display_time}</strong> · Nad prahem (&gt;{monitorStatus.threshold}):{" "}
+                  <strong>{monitorStatus.last_run.active_incidents_count}</strong>
+                  {monitorStatus.last_run.email_sent ? " · Souhrnný e-mail odeslán" : ""}
+                  {monitorStatus.last_run.email_error ? ` · Chyba SMTP: ${monitorStatus.last_run.email_error}` : ""}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-[11px] opacity-80">
+              <span>
+                Auto-worker: {monitorStatus?.enabled ? `Zapnut (${monitorStatus.interval_minutes} min)` : "Vypnut (.env)"}
+              </span>
+              {monitorNotice && (
+                <button
+                  type="button"
+                  onClick={() => setMonitorNotice(null)}
+                  className="hover:opacity-100"
+                  title="Zavřít oznámení"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Live Progress Bar for Background Batch Check */}
         {verifyProgress && (

@@ -340,6 +340,27 @@ export class ApiClient {
     );
   }
 
+  static async getGrpcMonitorStatus(token: string) {
+    return this.fetchWithAuthRetry(
+      "/api/grpc-monitor/status",
+      { token },
+      "Načtení stavu gRPC monitoru selhalo"
+    );
+  }
+
+  static async runGrpcMonitorNow(env: string, token: string, tenantId: string, sendEmail = true) {
+    return this.fetchWithAuthRetry(
+      "/api/grpc-monitor/run",
+      {
+        method: "POST",
+        token,
+        tenantId,
+        body: JSON.stringify({ env, send_email: sendEmail }),
+      },
+      "Spuštění gRPC monitoru selhalo"
+    );
+  }
+
   // --- WEBHOOKS ---
   static async getWebhooks(env: string, token: string, tenantId: string) {
     return this.fetchWithAuthRetry(

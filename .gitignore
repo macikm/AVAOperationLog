@@ -1,6 +1,7 @@
 # Lokální konfigurace a tajemství (Kritické!)
 avaplace_credentials.json
 scratch/
+data/
 .env
 
 # Cache a systémové soubory Pythonu
