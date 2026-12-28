@@ -24,7 +24,7 @@ export const App: React.FC = () => {
     refreshSession,
     setAuthModalOpen,
   } = useAuth();
-  const [activeTab, setActiveTab] = useState("logs");
+  const [activeTab, setActiveTab] = useState("tenant_stats");
   const [outputQueueParams, setOutputQueueParams] = useState<{
     operation_id?: string;
     result_id?: string;
@@ -154,50 +154,114 @@ export const App: React.FC = () => {
             )}
 
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            {/* 7 Tabs Bar */}
-            <TabsList className="w-full bg-slate-200/60 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-1 rounded-xl flex flex-wrap h-auto gap-1">
-              <TabsTrigger value="logs" className="gap-1.5 py-2 px-3">
-                <span>📊</span>
-                <span>Provozní logy</span>
-              </TabsTrigger>
+            {/* 8 Tabs Bar - grouped by scope (ASOLEU vs. selected tenant) */}
+            <TabsList className="w-full bg-slate-200/60 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-1.5 rounded-xl flex flex-wrap items-center h-auto gap-2">
+              {/* Skupina 1: Pouze pro tenant ASOLEU */}
+              <div
+                className="flex flex-wrap items-center gap-1 bg-indigo-100/70 dark:bg-indigo-950/45 border border-indigo-200/90 dark:border-indigo-800/70 rounded-lg p-1"
+                title="Záložky určené pro výchozí tenant ASOLEU"
+              >
+                <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-indigo-200/80 dark:bg-indigo-900/80 text-indigo-800 dark:text-indigo-200 select-none">
+                  ASOLEU
+                </span>
 
-              <TabsTrigger value="input_queue" className="gap-1.5 py-2 px-3">
-                <span>📥</span>
-                <span>Vstupní fronta</span>
-              </TabsTrigger>
+                <TabsTrigger
+                  value="tenant_stats"
+                  title="Přehled a stav všech tenantů (určeno pro ASOLEU)"
+                  className="gap-1.5 py-1.5 px-3 text-indigo-900/80 dark:text-indigo-200/80 hover:text-indigo-950 dark:hover:text-indigo-100 data-[state=active]:text-indigo-700 dark:data-[state=active]:text-indigo-300 data-[state=active]:border-indigo-500/30"
+                >
+                  <span>🏢</span>
+                  <span>Stav tenantů</span>
+                </TabsTrigger>
 
-              <TabsTrigger value="output_queue" className="gap-1.5 py-2 px-3">
-                <span>📤</span>
-                <span>Výstupní fronta</span>
-              </TabsTrigger>
+                <TabsTrigger
+                  value="grpc_consumers"
+                  title="gRPC konzumenti Message Gateway (určeno pro ASOLEU)"
+                  className="gap-1.5 py-1.5 px-3 text-indigo-900/80 dark:text-indigo-200/80 hover:text-indigo-950 dark:hover:text-indigo-100 data-[state=active]:text-indigo-700 dark:data-[state=active]:text-indigo-300 data-[state=active]:border-indigo-500/30"
+                >
+                  <span>📡</span>
+                  <span>gRPC Konzumenti</span>
+                </TabsTrigger>
 
-              <TabsTrigger value="data_sources" className="gap-1.5 py-2 px-3">
-                <span>🔌</span>
-                <span>Data Sources</span>
-              </TabsTrigger>
+                <TabsTrigger
+                  value="webhooks"
+                  title="Webhooky (určeno pro ASOLEU)"
+                  className="gap-1.5 py-1.5 px-3 text-indigo-900/80 dark:text-indigo-200/80 hover:text-indigo-950 dark:hover:text-indigo-100 data-[state=active]:text-indigo-700 dark:data-[state=active]:text-indigo-300 data-[state=active]:border-indigo-500/30"
+                >
+                  <span>🔔</span>
+                  <span>Webhooky</span>
+                </TabsTrigger>
+              </div>
 
-              <TabsTrigger value="data_agents" className="gap-1.5 py-2 px-3">
-                <span>🤖</span>
-                <span>Data Agenti</span>
-              </TabsTrigger>
+              {/* Skupina 2: Pro zkoumaného tenanta (včetně ASOLEU) */}
+              <div
+                className="flex flex-wrap items-center gap-1 bg-teal-100/50 dark:bg-teal-950/30 border border-teal-200/80 dark:border-teal-800/60 rounded-lg p-1"
+                title="Záložky pro aktuálně vybraného tenanta (včetně ASOLEU)"
+              >
+                <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-teal-200/80 dark:bg-teal-900/70 text-teal-800 dark:text-teal-200 select-none">
+                  Tenant
+                </span>
 
-              <TabsTrigger value="grpc_consumers" className="gap-1.5 py-2 px-3">
-                <span>📡</span>
-                <span>gRPC Konzumenti</span>
-              </TabsTrigger>
+                <TabsTrigger
+                  value="logs"
+                  title="Provozní logy vybraného tenanta"
+                  className="gap-1.5 py-1.5 px-3 text-teal-900/80 dark:text-teal-200/80 hover:text-teal-950 dark:hover:text-teal-100"
+                >
+                  <span>📊</span>
+                  <span>Provozní logy</span>
+                </TabsTrigger>
 
-              <TabsTrigger value="webhooks" className="gap-1.5 py-2 px-3">
-                <span>🔔</span>
-                <span>Webhooky</span>
-              </TabsTrigger>
+                <TabsTrigger
+                  value="input_queue"
+                  title="Vstupní fronta vybraného tenanta"
+                  className="gap-1.5 py-1.5 px-3 text-teal-900/80 dark:text-teal-200/80 hover:text-teal-950 dark:hover:text-teal-100"
+                >
+                  <span>📥</span>
+                  <span>Vstupní fronta</span>
+                </TabsTrigger>
 
-              <TabsTrigger value="tenant_stats" className="gap-1.5 py-2 px-3">
-                <span>🏢</span>
-                <span>Statistika tenantů</span>
-              </TabsTrigger>
+                <TabsTrigger
+                  value="output_queue"
+                  title="Výstupní fronta vybraného tenanta"
+                  className="gap-1.5 py-1.5 px-3 text-teal-900/80 dark:text-teal-200/80 hover:text-teal-950 dark:hover:text-teal-100"
+                >
+                  <span>📤</span>
+                  <span>Výstupní fronta</span>
+                </TabsTrigger>
+
+                <TabsTrigger
+                  value="data_sources"
+                  title="Data Sources vybraného tenanta"
+                  className="gap-1.5 py-1.5 px-3 text-teal-900/80 dark:text-teal-200/80 hover:text-teal-950 dark:hover:text-teal-100"
+                >
+                  <span>🔌</span>
+                  <span>Data Sources</span>
+                </TabsTrigger>
+
+                <TabsTrigger
+                  value="data_agents"
+                  title="Data Agenti vybraného tenanta"
+                  className="gap-1.5 py-1.5 px-3 text-teal-900/80 dark:text-teal-200/80 hover:text-teal-950 dark:hover:text-teal-100"
+                >
+                  <span>🤖</span>
+                  <span>Data Agenti</span>
+                </TabsTrigger>
+              </div>
             </TabsList>
 
             {/* Tab Contents */}
+            <TabsContent value="tenant_stats" className="mt-4">
+              <TabTenantStats />
+            </TabsContent>
+
+            <TabsContent value="grpc_consumers" className="mt-4">
+              <TabGrpcConsumers />
+            </TabsContent>
+
+            <TabsContent value="webhooks" className="mt-4">
+              <TabWebhooks />
+            </TabsContent>
+
             <TabsContent value="logs" className="mt-4">
               <TabLogs
                 initialOperationId={logsOperationId}
@@ -228,18 +292,6 @@ export const App: React.FC = () => {
 
             <TabsContent value="data_agents" className="mt-4">
               <TabDataAgents />
-            </TabsContent>
-
-            <TabsContent value="grpc_consumers" className="mt-4">
-              <TabGrpcConsumers />
-            </TabsContent>
-
-            <TabsContent value="webhooks" className="mt-4">
-              <TabWebhooks />
-            </TabsContent>
-
-            <TabsContent value="tenant_stats" className="mt-4">
-              <TabTenantStats />
             </TabsContent>
             </Tabs>
           </>
